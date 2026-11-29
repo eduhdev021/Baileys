@@ -6,7 +6,7 @@ const require = createRequire(import.meta.url);
 const baileysCjs = require('../cjs/lib/index.js');
 
 for (const [label, mod] of [['ESM', baileysEsm], ['CJS', baileysCjs]]) {
-    assert.ok(Array.isArray(mod.CHAT_THEMES) && mod.CHAT_THEMES.length >= 14, `${label}: CHAT_THEMES exported`);
+    assert.ok(Array.isArray(mod.CHAT_THEMES) && mod.CHAT_THEMES.length === 9, `${label}: 9 verified official CHAT_THEMES exported`);
     assert.ok(mod.CHAT_THEME_PRESETS?.CYBERPUNK, `${label}: CHAT_THEME_PRESETS exported`);
     assert.ok(mod.ANIMATED_WALLPAPERS?.AURORA, `${label}: ANIMATED_WALLPAPERS exported`);
     assert.equal(mod.MEDIA_PATH_MAP['chat-wallpaper-image'], '/mms/chat-wallpaper-image', `${label}: MEDIA_PATH_MAP has chat-wallpaper-image`);
@@ -16,14 +16,15 @@ for (const [label, mod] of [['ESM', baileysEsm], ['CJS', baileysCjs]]) {
     assert.equal(typeof mod.getAudioDuration, 'function', `${label}: 1.1.12 getAudioDuration preserved`);
     assert.equal(typeof mod.getAudioWaveform, 'function', `${label}: 1.1.12 getAudioWaveform preserved`);
 
-    // 1. Official colorSchemeId via generateWAMessageContent
+    // 1. Official colorSchemeId via generateWAMessageContent (no clearTheme=false or defaultWallpaper)
     const msgOfficial = await mod.generateWAMessageContent(
         { chatTheme: 'Royal-Blue@Minimal' },
         { upload: async () => ({ directPath: '/v/test' }) }
     );
     assert.equal(msgOfficial.protocolMessage.type, mod.proto.Message.ProtocolMessage.Type.CHAT_THEME_SETTING);
     assert.equal(msgOfficial.protocolMessage.chatThemeSetting.colorSchemeId, 'Royal-Blue@Minimal');
-    assert.equal(msgOfficial.protocolMessage.chatThemeSetting.defaultWallpaper.isDoodleEnabled, true);
+    assert.equal(msgOfficial.protocolMessage.chatThemeSetting.defaultWallpaper ?? null, null);
+    assert.equal(Object.prototype.hasOwnProperty.call(msgOfficial.protocolMessage.chatThemeSetting, 'clearTheme'), false);
     assert.equal(mod.isChatThemeMessage({ message: msgOfficial }), true);
 
     // 2. Animated wallpaper via generateWAMessageContent

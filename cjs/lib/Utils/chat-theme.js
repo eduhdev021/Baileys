@@ -44,30 +44,19 @@ var import_WAProto = require("../../WAProto/index.js");
 var import_generics = require("./generics.js");
 var import_messages_media = require("./messages-media.js");
 
-
-
-
-
 /**
  * Official WhatsApp chat theme colorSchemeId values (Minimal & Tonal variants).
  */
 const CHAT_THEMES = [
     'Default-Blue@Minimal',
     'Default-Blue@Tonal@Minimal',
-    'Default-Blue@Tonal',
     'Emerald@Minimal',
     'Emerald@Tonal@Minimal',
-    'Emerald@Tonal',
     'Pink@Minimal',
-    'Pink@Tonal',
     'Red@Minimal',
-    'Red@Tonal',
     'Royal-Blue@Minimal',
-    'Royal-Blue@Tonal',
     'Tyrian-Purple@Minimal',
-    'Tyrian-Purple@Tonal',
-    'WhatsApp-Green@Minimal',
-    'WhatsApp-Green@Tonal'
+    'WhatsApp-Green@Minimal'
 ];
 
 /**
@@ -211,7 +200,7 @@ const CHAT_THEME_PRESETS = {
     OCEAN: {
         id: 'OCEAN',
         name: 'Oceano Profundo',
-        colorSchemeId: 'Default-Blue@Tonal',
+        colorSchemeId: 'Default-Blue@Tonal@Minimal',
         lightArgb: 0xFF0284C7,
         darkArgb: 0xFF082F49,
         doodleLightArgb: 0xFF7DD3FC,
@@ -221,7 +210,7 @@ const CHAT_THEME_PRESETS = {
     MIDNIGHT: {
         id: 'MIDNIGHT',
         name: 'Meia-Noite',
-        colorSchemeId: 'Royal-Blue@Tonal',
+        colorSchemeId: 'Royal-Blue@Minimal',
         lightArgb: 0xFF1E293B,
         darkArgb: 0xFF020617,
         doodleLightArgb: 0xFF475569,
@@ -231,7 +220,7 @@ const CHAT_THEME_PRESETS = {
     LAVENDER: {
         id: 'LAVENDER',
         name: 'Lavanda Suave',
-        colorSchemeId: 'Tyrian-Purple@Tonal',
+        colorSchemeId: 'Tyrian-Purple@Minimal',
         lightArgb: 0xFFA78BFA,
         darkArgb: 0xFF2E1065,
         doodleLightArgb: 0xFFDDD6FE,
@@ -241,7 +230,7 @@ const CHAT_THEME_PRESETS = {
     ROSE: {
         id: 'ROSE',
         name: 'Rosa Rubi',
-        colorSchemeId: 'Pink@Tonal',
+        colorSchemeId: 'Pink@Minimal',
         lightArgb: 0xFFE11D48,
         darkArgb: 0xFF4C0519,
         doodleLightArgb: 0xFFFDA4AF,
@@ -251,7 +240,7 @@ const CHAT_THEME_PRESETS = {
     SUNSET: {
         id: 'SUNSET',
         name: 'Pôr do Sol',
-        colorSchemeId: 'Red@Tonal',
+        colorSchemeId: 'Red@Minimal',
         lightArgb: 0xFFEA580C,
         darkArgb: 0xFF431407,
         doodleLightArgb: 0xFFFDBA74,
@@ -271,7 +260,7 @@ const CHAT_THEME_PRESETS = {
     AMBER: {
         id: 'AMBER',
         name: 'Âmbar Dourado',
-        colorSchemeId: 'WhatsApp-Green@Tonal',
+        colorSchemeId: 'WhatsApp-Green@Minimal',
         lightArgb: 0xFFD97706,
         darkArgb: 0xFF451A03,
         doodleLightArgb: 0xFFFCD34D,
@@ -281,7 +270,7 @@ const CHAT_THEME_PRESETS = {
     FOREST: {
         id: 'FOREST',
         name: 'Floresta',
-        colorSchemeId: 'Emerald@Tonal',
+        colorSchemeId: 'Emerald@Tonal@Minimal',
         lightArgb: 0xFF15803D,
         darkArgb: 0xFF052E16,
         doodleLightArgb: 0xFF86EFAC,
@@ -410,18 +399,13 @@ function resolveChatThemeSetting(theme) {
         if (trimmed.includes('@')) {
             return {
                 settingTimestampMs: now,
-                clearTheme: false,
-                colorSchemeId: trimmed,
-                defaultWallpaper: {
-                    isDoodleEnabled: true
-                }
+                colorSchemeId: trimmed
             };
         }
         if (/^#?[0-9a-f]{3}([0-9a-f]{3})?([0-9a-f]{2})?$/i.test(trimmed) && trimmed.startsWith('#')) {
             const argb = hexToArgb(trimmed);
             return {
                 settingTimestampMs: now,
-                clearTheme: false,
                 solidColor: {
                     backgroundLightArgb: argb,
                     backgroundDarkArgb: argb,
@@ -434,7 +418,6 @@ function resolveChatThemeSetting(theme) {
             const anim = ANIMATED_WALLPAPERS[upperKey] || { animatedWallpaperId: trimmed.toLowerCase(), defaultDimLevel: 0.15 };
             return {
                 settingTimestampMs: now,
-                clearTheme: false,
                 animatedWallpaper: {
                     animatedWallpaperId: anim.animatedWallpaperId,
                     dimLevel: anim.defaultDimLevel ?? 0.15
@@ -445,7 +428,6 @@ function resolveChatThemeSetting(theme) {
         if (preset) {
             return {
                 settingTimestampMs: now,
-                clearTheme: false,
                 colorSchemeId: preset.colorSchemeId,
                 solidColor: {
                     backgroundLightArgb: preset.lightArgb >>> 0,
@@ -458,11 +440,7 @@ function resolveChatThemeSetting(theme) {
         }
         return {
             settingTimestampMs: now,
-            clearTheme: false,
-            colorSchemeId: trimmed + '@Tonal',
-            defaultWallpaper: {
-                isDoodleEnabled: true
-            }
+            colorSchemeId: trimmed + '@Minimal'
         };
     }
 
@@ -479,15 +457,14 @@ function resolveChatThemeSetting(theme) {
     }
 
     const result = {
-        settingTimestampMs,
-        clearTheme: false
+        settingTimestampMs
     };
 
     const presetRef = theme.preset ? CHAT_THEME_PRESETS[String(theme.preset).toUpperCase().replace(/[\s-]+/g, '_')] : null;
     if (theme.colorSchemeId || theme.chatThemeId || presetRef?.colorSchemeId) {
         const rawScheme = theme.colorSchemeId ||
             (theme.chatThemeId
-                ? (String(theme.chatThemeId).includes('@') ? String(theme.chatThemeId) : String(theme.chatThemeId) + '@Tonal')
+                ? (String(theme.chatThemeId).includes('@') ? String(theme.chatThemeId) : String(theme.chatThemeId) + '@Minimal')
                 : presetRef.colorSchemeId);
         result.colorSchemeId = String(rawScheme);
     }
@@ -560,7 +537,7 @@ function resolveChatThemeSetting(theme) {
         };
     }
     else if (result.colorSchemeId) {
-        if (theme.includeDefaultWallpaper !== false) {
+        if (theme.includeDefaultWallpaper === true) {
             result.defaultWallpaper = {
                 isDoodleEnabled: theme.isDoodleEnabled ?? true
             };

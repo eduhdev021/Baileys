@@ -1,6 +1,6 @@
 {
   "name": "@eduh_dev021/baileys",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "A complete, production-grade WhatsApp Web library for Node.js — zero WASM, zero runtime dependencies, pure TypeScript crypto, self-contained addon utilities, ESM + CJS builds, interactive messages, groups, communities, channels, business tools and more. Drop-in replacement for the Baileys v7 API.",
   "main": "./cjs/lib/index.js",
   "module": "lib/index.js",

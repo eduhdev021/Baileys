@@ -707,7 +707,8 @@ const makeMessagesSocket = (config) => {
           attrs: {
             v: "2",
             type,
-            count: (participant.count || 0).toString()
+            count: (participant.count || 0).toString(),
+            ...(mediaType ? { mediatype: mediaType } : {})
           },
           content: encryptedContent
         });
@@ -914,7 +915,7 @@ const makeMessagesSocket = (config) => {
       return "cataloglink";
     } else if ((message.extendedTextMessage?.text || message.conversation || "").includes("://wa.me/p/")) {
       return "productlink";
-    } else if (message.protocolMessage?.chatThemeSetting || message.protocolMessage?.type === import_WAProto.proto.Message.ProtocolMessage.Type.CHAT_THEME_SETTING) {
+    } else if (message.protocolMessage?.chatThemeSetting || message.protocolMessage?.type === import_WAProto.proto.Message.ProtocolMessage.Type.CHAT_THEME_SETTING || message.deviceSentMessage?.message?.protocolMessage?.chatThemeSetting || message.deviceSentMessage?.message?.protocolMessage?.type === import_WAProto.proto.Message.ProtocolMessage.Type.CHAT_THEME_SETTING) {
       return "chat_theme";
     }
     return "";
