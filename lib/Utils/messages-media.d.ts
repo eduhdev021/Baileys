@@ -131,4 +131,6 @@ export function decryptMediaRetryData({ ciphertext, iv }: {
     iv: any;
 }, mediaKey: any, msgId: any): proto.MediaRetryNotification & proto.MediaRetryNotification.$Properties;
 export function getStatusCodeForMediaRetry(code: any): any;
+export function getAudioDuration(buffer: Buffer | Uint8Array | string): Promise<number | undefined>;
+export { getAudioWaveform } from "../Addon/index.js";
 import { proto } from '../../WAProto/index.js';

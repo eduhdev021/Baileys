@@ -182,7 +182,8 @@ const MEDIA_PATH_MAP = {
   "thumbnail-link": "/mms/thumbnail-link",
   "thumbnail-sticker-pack": "/mms/thumbnail-sticker-pack",
   "thumbnail-video": "/mms/thumbnail-video",
-  "maiba-file": "/wa-ai/maiba-file"
+  "maiba-file": "/wa-ai/maiba-file",
+  "chat-wallpaper-image": "/mms/chat-wallpaper-image"
 };
 const NEWSLETTER_MEDIA_PATH_MAP = {
   image: "/newsletter/newsletter-image",
@@ -229,7 +230,8 @@ const MEDIA_HKDF_KEY_MAPPING = {
   "maiba-file": "Document",
   location: "Location",
   contact: "Contact",
-  "voip-token": "Voip Token"
+  "voip-token": "Voip Token",
+  "chat-wallpaper-image": "Chat Wallpaper"
 };
 const MEDIA_KEYS = Object.keys(MEDIA_PATH_MAP);
 const HISTORY_SYNC_PAUSED_TIMEOUT_MS = 12e4;

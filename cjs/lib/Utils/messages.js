@@ -61,6 +61,7 @@ var import_generics = require("./generics.js");
 var import_messages_media = require("./messages-media.js");
 var import_rich_message_utils = require("./rich-message-utils.js");
 var import_reporting_utils = require("./reporting-utils.js");
+var import_chat_theme = require("./chat-theme.js");
 var import_buttons = require("./buttons.js");
 const MIMETYPE_MAP = {
   image: "image/jpeg",
@@ -880,6 +881,20 @@ const generateWAMessageContent = async (message, options) => {
     };
   } else if (hasNonNullishProperty(message, "stickers")) {
     m = await prepareStickerPackMessage(message, options);
+  } else if (hasOptionalProperty(message, "chatTheme") && message.chatTheme !== void 0) {
+    let themeInput = message.chatTheme;
+    if (themeInput && typeof themeInput === "object" && (themeInput.image || themeInput.wallpaperImage)) {
+      const rawImg = themeInput.image || themeInput.wallpaperImage;
+      const customImage = await (0, import_chat_theme.uploadChatWallpaper)(options.upload, rawImg, {
+        dimLevel: themeInput.dimLevel,
+        opacity: themeInput.opacity,
+        mediaUploadTimeoutMs: options.mediaUploadTimeoutMs,
+        logger: options.logger
+      });
+      const { image: _i, wallpaperImage: _w, ...restTheme } = themeInput;
+      themeInput = { ...restTheme, customImage };
+    }
+    m = (0, import_chat_theme.formatChatThemeProtocolMessage)(themeInput);
   } else {
     m = await prepareWAMessageMedia(message, options);
   }

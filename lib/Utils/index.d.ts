@@ -5,6 +5,7 @@ export * from "./messages-media.js";
 export * from "./sticker-reaction.js";
 export * from "./buttons.js";
 export * from "./audio-sticker.js";
+export * from "./chat-theme.js";
 export * from "./validate-connection.js";
 export * from "./crypto.js";
 export * from "./signal.js";

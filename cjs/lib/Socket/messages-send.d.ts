@@ -34,6 +34,13 @@ export function makeMessagesSocket(config: any): {
     getUSyncDevices: (jids: any, useCache: any, ignoreZeroDevices: any) => Promise<any[]>;
     messageRetryManager: MessageRetryManager | null;
     updateMemberLabel: (jid: any, memberLabel: any) => Promise<any>;
+    setChatTheme: (jid: string, theme: import("../Utils/chat-theme.js").ChatThemeInput, options?: import("../Utils/chat-theme.js").ChatWallpaperOptions) => ReturnType<typeof import("../Utils/chat-theme.js").setChatTheme>;
+    setChatThemeColor: (jid: string, colorOptions: import("../Utils/chat-theme.js").ChatThemeColorOptions, options?: any) => ReturnType<typeof import("../Utils/chat-theme.js").setChatThemeColor>;
+    setChatWallpaper: (jid: string, image: any, options?: import("../Utils/chat-theme.js").ChatWallpaperOptions) => ReturnType<typeof import("../Utils/chat-theme.js").setChatWallpaper>;
+    setGroupWallpaper: (jid: string, image: any, options?: import("../Utils/chat-theme.js").ChatWallpaperOptions) => ReturnType<typeof import("../Utils/chat-theme.js").setGroupWallpaper>;
+    setAnimatedWallpaper: (jid: string, animatedWallpaper: string | import("../Utils/chat-theme.js").ChatThemeAnimatedInput, options?: import("../Utils/chat-theme.js").ChatWallpaperOptions) => ReturnType<typeof import("../Utils/chat-theme.js").setAnimatedWallpaper>;
+    clearChatTheme: (jid: string, options?: import("../Utils/chat-theme.js").ChatWallpaperOptions) => ReturnType<typeof import("../Utils/chat-theme.js").clearChatTheme>;
+    resetGroupWallpaper: (jid: string, options?: import("../Utils/chat-theme.js").ChatWallpaperOptions) => ReturnType<typeof import("../Utils/chat-theme.js").resetGroupWallpaper>;
     updateMediaMessage: (message: any) => Promise<any>;
     sendMessage: (jid: any, content: any, options?: {}) => Promise<proto.WebMessageInfo | undefined>;
     executeWMexQuery: (variables: any, queryId: any, dataPath: any) => Promise<any>;

@@ -25,6 +25,7 @@ var import_WAProto = require("../../WAProto/index.js");
 var import_Addon = require("../Addon/index.js");
 var import_Defaults = require("../Defaults/index.js");
 var import_Utils = require("../Utils/index.js");
+var import_chat_theme = require("../Utils/chat-theme.js");
 var import_Types = require("../Types/index.js");
 var import_link_preview = require("../Utils/link-preview.js");
 var import_make_mutex = require("../Utils/make-mutex.js");
@@ -913,6 +914,8 @@ const makeMessagesSocket = (config) => {
       return "cataloglink";
     } else if ((message.extendedTextMessage?.text || message.conversation || "").includes("://wa.me/p/")) {
       return "productlink";
+    } else if (message.protocolMessage?.chatThemeSetting || message.protocolMessage?.type === import_WAProto.proto.Message.ProtocolMessage.Type.CHAT_THEME_SETTING) {
+      return "chat_theme";
     }
     return "";
   };
@@ -973,6 +976,13 @@ const makeMessagesSocket = (config) => {
     getUSyncDevices,
     messageRetryManager,
     updateMemberLabel,
+    setChatTheme: (jid, theme, options) => (0, import_chat_theme.setChatTheme)({ relayMessage, waUploadToServer, user: authState.creds.me, logger }, jid, theme, options),
+    setChatThemeColor: (jid, colorOptions, options) => (0, import_chat_theme.setChatThemeColor)({ relayMessage, waUploadToServer, user: authState.creds.me, logger }, jid, colorOptions, options),
+    setChatWallpaper: (jid, image, options) => (0, import_chat_theme.setChatWallpaper)({ relayMessage, waUploadToServer, user: authState.creds.me, logger }, jid, image, options),
+    setGroupWallpaper: (jid, image, options) => (0, import_chat_theme.setChatWallpaper)({ relayMessage, waUploadToServer, user: authState.creds.me, logger }, jid, image, options),
+    setAnimatedWallpaper: (jid, animatedWallpaper, options) => (0, import_chat_theme.setAnimatedWallpaper)({ relayMessage, waUploadToServer, user: authState.creds.me, logger }, jid, animatedWallpaper, options),
+    clearChatTheme: (jid, options) => (0, import_chat_theme.clearChatTheme)({ relayMessage, waUploadToServer, user: authState.creds.me, logger }, jid, options),
+    resetGroupWallpaper: (jid, options) => (0, import_chat_theme.resetGroupWallpaper)({ relayMessage, waUploadToServer, user: authState.creds.me, logger }, jid, options),
     updateMediaMessage: async (message) => {
       const content = (0, import_Utils.assertMediaContent)(message.message);
       const mediaKey = content.mediaKey;

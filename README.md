@@ -49,6 +49,7 @@ npm install @eduh_dev021/baileys
   - [Polls](#poll)
   - [Phone number and privacy messages](#phone-number-and-privacy-messages)
   - [Modifying messages](#modifying-messages)
+  - [Chat themes & animated wallpapers](#chat-themes-and-animated-wallpapers)
 - [Receiving messages and downloading media](#receiving-messages-and-downloading-media)
 - [Events](#everything-you-can-listen-to-events)
 - [Socket method reference](#complete-socket-method-reference)
@@ -72,6 +73,7 @@ npm install @eduh_dev021/baileys
 | **Commerce** | Products, orders, invoices, payment requests, payment invites, storefronts |
 | **Polls** | Create polls, receive votes, aggregate results, send result snapshots |
 | **Groups** | Create, invite codes, participants, settings, join requests, ephemeral timers |
+| **Chat themes** | Official color schemes, custom HEX/ARGB solid colors, animated wallpapers, custom uploaded photo wallpapers, stock wallpapers, and theme reset |
 | **Communities** | Create, link/unlink groups, member management, invite codes |
 | **Channels** | Create and manage newsletters, reactions, subscribers, admin tools |
 | **Calls** | Reject calls, create call links, call privacy |
@@ -1260,6 +1262,125 @@ await sock.sendMessage(jid, { keep: { type: 1, key: receivedMessage.key, time: 0
 
 // forward
 await sock.sendMessage(jid, { forward: receivedMessage })
+```
+
+## Chat themes and animated wallpapers
+
+Set official WhatsApp chat themes, custom HEX/ARGB solid color palettes (with light/dark mode and doodle customization), **animated wallpapers**, **custom uploaded photo wallpapers**, or **stock wallpapers** in both private chats and groups.
+
+> **Note:** In groups, WhatsApp clients only apply incoming `CHAT_THEME_SETTING` changes when sent by a group admin (depending on group settings).
+
+### Using `sock.sendMessage(jid, { chatTheme })`
+
+```javascript
+import { CHAT_THEMES, CHAT_THEME_PRESETS, ANIMATED_WALLPAPERS } from '@eduh_dev021/baileys'
+
+// 1. Official WhatsApp color scheme (Minimal or Tonal)
+// Available in CHAT_THEMES:
+// 'Default-Blue@Minimal', 'Default-Blue@Tonal@Minimal', 'Default-Blue@Tonal',
+// 'Emerald@Minimal', 'Emerald@Tonal@Minimal', 'Emerald@Tonal',
+// 'Pink@Minimal', 'Pink@Tonal', 'Red@Minimal', 'Red@Tonal',
+// 'Royal-Blue@Minimal', 'Royal-Blue@Tonal', 'Tyrian-Purple@Minimal',
+// 'Tyrian-Purple@Tonal', 'WhatsApp-Green@Minimal', 'WhatsApp-Green@Tonal'
+await sock.sendMessage(jid, {
+   chatTheme: 'Royal-Blue@Minimal'
+})
+
+// 2. Built-in rich preset (23 presets in CHAT_THEME_PRESETS:
+// EMERALD, ROYAL_BLUE, TYRIAN_PURPLE, PINK, RED, OCEAN, MIDNIGHT,
+// LAVENDER, ROSE, SUNSET, CYBERPUNK, AMBER, FOREST, SAKURA, INDIGO,
+// MONOCHROME, DRACULA, AKAME, WHATSAPP_GREEN, DEFAULT_BLUE, ...)
+await sock.sendMessage(jid, {
+   chatTheme: 'CYBERPUNK'
+})
+
+// 3. Animated wallpaper + color scheme
+// Built-in presets in ANIMATED_WALLPAPERS:
+// 'wallpaper-1' (AURORA), 'wallpaper-2' (OCEAN_WAVE), 'wallpaper-3' (SPARKLE),
+// 'wallpaper-4' (COSMOS), 'wallpaper-5' (SAKURA_PETALS), 'wallpaper-6' (NEON_PULSE),
+// 'wallpaper-7' (SUNSET_GLOW), 'wallpaper-8' (EMERALD_MIST)
+await sock.sendMessage(jid, {
+   chatTheme: {
+      colorSchemeId: 'Royal-Blue@Tonal',
+      animatedWallpaper: {
+         id: 'wallpaper-1', // or 'AURORA'
+         dimLevel: 0.2      // 0..1 (or 0..100)
+      }
+   }
+})
+
+// 4. Custom solid HEX / ARGB colors (light & dark mode + doodles)
+await sock.sendMessage(jid, {
+   chatTheme: {
+      colorSchemeId: 'Tyrian-Purple@Minimal',
+      solidColor: {
+         colorLight: '#F3E8FF',
+         colorDark: '#1E1035',
+         doodleColorLight: '#C084FC',
+         doodleColorDark: '#581C87',
+         isDoodleEnabled: true
+      }
+   }
+})
+
+// 5. Custom photo wallpaper (Buffer, file path, or URL — encrypted as 'chat-wallpaper-image')
+await sock.sendMessage(jid, {
+   chatTheme: {
+      colorSchemeId: 'Emerald@Minimal',
+      image: { url: './wallpaper.jpg' }, // or Buffer.from(...)
+      dimLevel: 0.15
+   }
+})
+
+// 6. Stock wallpaper
+await sock.sendMessage(jid, {
+   chatTheme: {
+      colorSchemeId: 'Pink@Minimal',
+      stockImage: { stockImageId: 'wallpaper_1', dimLevel: 0.1 }
+   }
+})
+
+// 7. Reset / clear chat theme back to WhatsApp default
+await sock.sendMessage(jid, {
+   chatTheme: { clearTheme: true }
+})
+```
+
+### Dedicated socket helpers
+
+```javascript
+// Apply any preset, colorSchemeId, or theme object
+await sock.setChatTheme(jid, 'SAKURA')
+
+// Set an animated wallpaper directly
+await sock.setAnimatedWallpaper(jid, 'wallpaper-1', {
+   colorSchemeId: 'Royal-Blue@Tonal',
+   dimLevel: 0.2
+})
+
+// Upload and apply a custom image wallpaper
+await sock.setChatWallpaper(jid, './my-bg.jpg', {
+   colorSchemeId: 'Emerald@Minimal',
+   dimLevel: 0.15
+})
+
+// Set custom light/dark solid colors
+await sock.setChatThemeColor(jid, {
+   colorLight: '#0EA5E9',
+   colorDark: '#082F49',
+   isDoodleEnabled: true
+})
+
+// Clear / reset theme
+await sock.clearChatTheme(jid)
+```
+
+### Listening for chat theme changes
+
+```javascript
+sock.ev.on('chat.theme.update', ({ chatId, sender, theme }) => {
+   console.log('Chat theme updated in', chatId, 'by', sender, theme)
+})
 ```
 
 ---

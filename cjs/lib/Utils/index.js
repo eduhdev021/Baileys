@@ -21,6 +21,7 @@ __reExport(Utils_exports, require("./messages-media.js"), module.exports);
 __reExport(Utils_exports, require("./sticker-reaction.js"), module.exports);
 __reExport(Utils_exports, require("./buttons.js"), module.exports);
 __reExport(Utils_exports, require("./audio-sticker.js"), module.exports);
+__reExport(Utils_exports, require("./chat-theme.js"), module.exports);
 __reExport(Utils_exports, require("./validate-connection.js"), module.exports);
 __reExport(Utils_exports, require("./crypto.js"), module.exports);
 __reExport(Utils_exports, require("./signal.js"), module.exports);
@@ -50,6 +51,7 @@ __reExport(Utils_exports, require("./stanza-ack.js"), module.exports);
   ...require("./sticker-reaction.js"),
   ...require("./buttons.js"),
   ...require("./audio-sticker.js"),
+  ...require("./chat-theme.js"),
   ...require("./validate-connection.js"),
   ...require("./crypto.js"),
   ...require("./signal.js"),

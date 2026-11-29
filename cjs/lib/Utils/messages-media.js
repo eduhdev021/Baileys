@@ -41,6 +41,8 @@ __export(messages_media_exports, {
   generateProfilePicture: () => generateProfilePicture,
   generateThumbnail: () => generateThumbnail,
   getAudioData: () => getAudioData,
+  getAudioDuration: () => getAudioDuration,
+  getAudioWaveform: () => import_Addon.getAudioWaveform,
   getHttpStream: () => getHttpStream,
   getImageProcessingLibrary: () => getImageProcessingLibrary,
   getMediaKeys: () => getMediaKeys,
@@ -273,6 +275,16 @@ async function getAudioData(buffer, logger) {
   } catch (e) {
     logger?.debug("Failed to get audio data: " + e);
   }
+}
+/**
+ * Returns the duration (in seconds) of an audio buffer, path or stream.
+ * API-compatible with the original Baileys `getAudioDuration`; implemented on
+ * top of the fork's ffmpeg-based `getAudioWaveform` (which already decodes the
+ * audio and reports `durationSeconds`), so no extra dependency is needed.
+ */
+async function getAudioDuration(buffer) {
+  const result = await (0, import_Addon.getAudioWaveform)(buffer);
+  return result?.durationSeconds;
 }
 const toReadable = (buffer) => {
   const readable = new import_node_stream.Readable({ read: () => {
@@ -783,6 +795,8 @@ const MEDIA_RETRY_STATUS_MAP = {
   generateProfilePicture,
   generateThumbnail,
   getAudioData,
+  getAudioDuration,
+  getAudioWaveform: import_Addon.getAudioWaveform,
   getHttpStream,
   getImageProcessingLibrary,
   getMediaKeys,
