@@ -17,6 +17,7 @@ var __copyProps = (to, from, except, desc) => {
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 var auth_utils_exports = {};
 __export(auth_utils_exports, {
+  TRANSACTION_CAPABLE: () => TRANSACTION_CAPABLE,
   addTransactionCapability: () => addTransactionCapability,
   assertMeId: () => assertMeId,
   initAuthCreds: () => initAuthCreds,
@@ -29,7 +30,19 @@ var import_Addon = require("../Addon/index.js");
 var import_Defaults = require("../Defaults/index.js");
 var import_crypto = require("./crypto.js");
 var import_generics = require("./generics.js");
+var import_lock_manager = require("./lock-manager.js");
 var import_pre_key_manager = require("./pre-key-manager.js");
+const TRANSACTION_CAPABLE = /* @__PURE__ */ Symbol.for("baileys.transactionCapable");
+const LEGACY_NAMESPACE = "__legacy__";
+const lockKeyForRef = (namespace, id) => `${namespace}\0${id}`;
+const normalizeRecord = (r) => {
+  if (typeof r === "string")
+    return { type: LEGACY_NAMESPACE, id: r };
+  if (!r || typeof r !== "object" || r.type === void 0 || r.id === void 0) {
+    throw new TypeError("transactWith: every record must be { type, id }");
+  }
+  return { type: String(r.type), id: String(r.id) };
+};
 const txStorage = new import_node_async_hooks.AsyncLocalStorage();
 const warnedDrops = /* @__PURE__ */ new Set();
 const warnDropOnce = (logger, message, info) => {
@@ -69,6 +82,7 @@ const sanitizeItems = (items) => {
 };
 function makeCacheableSignalKeyStore(store, logger, _cache) {
   const cache = _cache || (0, import_Addon.createCache)({
+    max: 2048,
     ttl: import_Defaults.DEFAULT_CACHE_TTLS.SIGNAL_STORE
     // 5 minutes
   });
@@ -132,13 +146,17 @@ function makeCacheableSignalKeyStore(store, logger, _cache) {
     async clear() {
       await cache.flushAll();
       await store.clear?.();
-    }
+    },
+    // enumeration bypasses the cache on purpose: callers (e.g. migrateAuthState)
+    // must observe the durable content of the store
+    ...store.list ? { list: (type) => store.list(type) } : {},
+    ...store.listIds ? { listIds: (type) => store.listIds(type) } : {}
   };
 }
 const addTransactionCapability = (state, logger, { maxCommitRetries, delayBetweenTriesMs }) => {
   const keyQueues = /* @__PURE__ */ new Map();
   const txMutexes = /* @__PURE__ */ new Map();
-  const txMutexRefCounts = /* @__PURE__ */ new Map();
+  const locks = (0, import_lock_manager.makeLockManager)();
   const preKeyManager = new import_pre_key_manager.PreKeyManager(state, logger);
   function getQueue(key) {
     if (!keyQueues.has(key)) {
@@ -149,24 +167,8 @@ const addTransactionCapability = (state, logger, { maxCommitRetries, delayBetwee
   function getTxMutex(key) {
     if (!txMutexes.has(key)) {
       txMutexes.set(key, (0, import_Addon.createMutex)());
-      txMutexRefCounts.set(key, 0);
     }
     return txMutexes.get(key);
-  }
-  function acquireTxMutexRef(key) {
-    const count = txMutexRefCounts.get(key) ?? 0;
-    txMutexRefCounts.set(key, count + 1);
-  }
-  function releaseTxMutexRef(key) {
-    const count = (txMutexRefCounts.get(key) ?? 1) - 1;
-    txMutexRefCounts.set(key, count);
-    if (count <= 0) {
-      const mutex = txMutexes.get(key);
-      if (mutex && !mutex.isLocked()) {
-        txMutexes.delete(key);
-        txMutexRefCounts.delete(key);
-      }
-    }
   }
   function isInTransaction() {
     return !!txStorage.getStore();
@@ -202,7 +204,48 @@ const addTransactionCapability = (state, logger, { maxCommitRetries, delayBetwee
       }
     }
   }
+  async function runScoped(records, work, label) {
+    const existing = txStorage.getStore();
+    const needed = records.filter((r) => !existing?.heldLocks.has(lockKeyForRef(r.type, r.id)));
+    const newLockKeys = needed.map((r) => lockKeyForRef(r.type, r.id));
+    if (existing && !needed.length) {
+      logger.trace({ label }, "reusing held transaction locks");
+      return work();
+    }
+    return locks.withLocks(needed.map((r) => ({ namespace: r.type, id: r.id })), async () => {
+      if (existing) {
+        for (const k of newLockKeys)
+          existing.heldLocks.add(k);
+        try {
+          return await work();
+        } finally {
+          for (const k of newLockKeys)
+            existing.heldLocks.delete(k);
+        }
+      }
+      const ctx = {
+        cache: {},
+        mutations: {},
+        dbQueries: 0,
+        heldLocks: new Set(newLockKeys),
+        sealed: false
+      };
+      logger.trace({ label, records: records.length }, "entering transaction");
+      try {
+        const result = await txStorage.run(ctx, work);
+        ctx.sealed = true;
+        await commitWithRetry(ctx.mutations);
+        logger.trace({ dbQueries: ctx.dbQueries }, "transaction completed");
+        return result;
+      } catch (error) {
+        ctx.sealed = true;
+        logger.error({ error }, "transaction failed, rolling back");
+        throw error;
+      }
+    });
+  }
   return {
+    [TRANSACTION_CAPABLE]: true,
     get: async (type, ids) => {
       const ctx = txStorage.getStore();
       if (!ctx) {
@@ -250,6 +293,10 @@ const addTransactionCapability = (state, logger, { maxCommitRetries, delayBetwee
         })));
         return;
       }
+      if (ctx.sealed) {
+        logger.warn({ types: Object.keys(data) }, "write after transaction ended \u2014 ignored");
+        return;
+      }
       logger.trace({ types: Object.keys(data) }, "caching in transaction");
       for (const key_ in data) {
         const key = key_;
@@ -268,36 +315,27 @@ const addTransactionCapability = (state, logger, { maxCommitRetries, delayBetwee
       }
     },
     isInTransaction,
-    transaction: async (work, key) => {
-      const existing = txStorage.getStore();
-      if (existing) {
-        logger.trace("reusing existing transaction context");
-        return work();
-      }
-      const mutex = getTxMutex(key);
-      acquireTxMutexRef(key);
-      try {
-        return await mutex.runExclusive(async () => {
-          const ctx = {
-            cache: {},
-            mutations: {},
-            dbQueries: 0
-          };
-          logger.trace("entering transaction");
-          try {
-            const result = await txStorage.run(ctx, work);
-            await commitWithRetry(ctx.mutations);
-            logger.trace({ dbQueries: ctx.dbQueries }, "transaction completed");
-            return result;
-          } catch (error) {
-            logger.error({ error }, "transaction failed, rolling back");
-            throw error;
-          }
-        });
-      } finally {
-        releaseTxMutexRef(key);
-      }
+    /**
+     * Runs `work` inside one transaction while holding a lock on every record in
+     * `scope.records` (`{ type, id }`). Locks are taken in sorted order, so two
+     * transactions with overlapping scopes can never deadlock. Nested calls share the
+     * outer transaction and only acquire the locks the outer scope does not hold yet.
+     */
+    transactWith: async (scope, work) => {
+      const records = (scope?.records || []).map(normalizeRecord);
+      return runScoped(records, work, "transactWith");
     },
+    /**
+     * @deprecated use `transactWith({ records: [{ type, id }] }, work)`. Still works:
+     * it locks the string `key` in a dedicated namespace.
+     */
+    transaction: async (work, key) => {
+      return runScoped([{ type: LEGACY_NAMESPACE, id: String(key ?? "") }], work, "transaction");
+    },
+    // enumeration pass-throughs: they read the durable store, not the tx cache
+    ...state.list ? { list: (type) => state.list(type) } : {},
+    ...state.listIds ? { listIds: (type) => state.listIds(type) } : {},
+    ...state.clear ? { clear: (...args) => state.clear(...args) } : {},
     disposeTransactionStorage: () => {
       try {
         txStorage.disable();
@@ -339,6 +377,7 @@ const initAuthCreds = () => {
 };
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
+  TRANSACTION_CAPABLE,
   addTransactionCapability,
   assertMeId,
   initAuthCreds,

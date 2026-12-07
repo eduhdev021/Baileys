@@ -40,7 +40,13 @@ export function getStream(item: any, opts: any): Promise<{
     stream: any;
     type: string;
 }>;
-export function getHttpStream(url: any, options?: {}): Promise<any>;
+/**
+ * GETs a URL as a Node Readable. With `isAllowedRedirect`, redirects are followed manually and only
+ * to URLs it accepts (others throw 400); credentials are never forwarded to another origin.
+ */
+export function getHttpStream(url: string | URL, options?: RequestInit & { isStream?: true; dispatcher?: any; isAllowedRedirect?: (url: URL) => boolean }): Promise<import('stream').Readable>;
+/** Whether a host may serve WhatsApp media (only `*.whatsapp.net`, never the `a.whatsapp.net` placeholder). */
+export function isWhatsAppMediaHost(host: string): boolean;
 export function encryptedStream(media: any, mediaType: any, { logger, saveOriginalFileIfRequired, mediaKey, opts }?: {
     mediaKey?: any;
 }): Promise<{

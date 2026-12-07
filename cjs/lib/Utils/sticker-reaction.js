@@ -53,11 +53,15 @@ function extractFirstFrameLength(buffer) {
   while (offset + 8 <= buffer.length) {
     const fourcc = Buffer.from(buffer.subarray(offset, offset + 4)).toString("ascii");
     const size = buffer.readUInt32LE(offset + 4);
+    if (fourcc === "ANMF") {
+      // firstFrameLength is the byte length of the first frame payload:
+      // everything from the start of the file up to the beginning of
+      // the second frame (i.e. the end of the FIRST ANMF chunk).
+      const chunkEnd = offset + 8 + size;
+      return Math.min(chunkEnd, buffer.length);
+    }
     const chunkTotal = 8 + size + size % 2;
     offset += chunkTotal;
-    if (fourcc === "ANMF") {
-      return offset;
-    }
   }
   return null;
 }
@@ -84,7 +88,9 @@ function resolveParentKey(chatId, target) {
   };
 }
 function hkdfMediaKey(mediaKey, hkdfInfo = "WhatsApp Image Keys") {
-  return (0, import_node_crypto.hkdfSync)("sha256", mediaKey, Buffer.alloc(32), Buffer.from(hkdfInfo), 112);
+  // node:crypto hkdfSync returns a bare ArrayBuffer on modern Node —
+  // wrap it so .subarray() is available on the derived key material.
+  return Buffer.from((0, import_node_crypto.hkdfSync)("sha256", mediaKey, Buffer.alloc(32), Buffer.from(hkdfInfo), 112));
 }
 function computeFirstFrameSidecar(mediaKey, firstFrameBuf) {
   const derived = hkdfMediaKey(mediaKey);
@@ -122,13 +128,32 @@ async function prepareStickerMessage(source, { upload, isAnimated } = {}) {
       throw new import_Addon.HttpError(`Sticker file path not found: ${source}`, { statusCode: 404 });
     }
   } else if (source && typeof source === "object" && typeof source.url === "string") {
-    buffer = await downloadToBuffer(source.url);
+    // { url } accepts both remote URLs and local file paths — a local path
+    // must not go through fetch() (it would throw ERR_INVALID_URL).
+    if (/^https?:\/\//.test(source.url)) {
+      buffer = await downloadToBuffer(source.url);
+    } else if ((0, import_node_fs2.existsSync)(source.url)) {
+      buffer = await import_node_fs.promises.readFile(source.url);
+    } else {
+      throw new import_Addon.HttpError(`Sticker file path not found: ${source.url}`, { statusCode: 404 });
+    }
   } else {
     throw new import_Addon.HttpError("Invalid sticker source provided", { statusCode: 400 });
   }
   const animated = isAnimated !== void 0 ? isAnimated : buffer.includes(Buffer.from("ANMF")) || buffer.includes(Buffer.from("ANIM"));
-  const baseNode = async (tempFilePath) => {
-    const preparedMedia = await (0, import_messages.prepareWAMessageMedia)({ sticker: tempFilePath }, { upload });
+  const baseNode = async (mediaInput, extraFields) => {
+    // Uniform media source: a Buffer goes straight in; anything else
+    // (URL, file path) is wrapped as { url } so prepareWAMessageMedia's
+    // getStream resolves it through the same code path every time —
+    // a bare string path used to crash `'stream' in <string>`.
+    const stickerSource = Buffer.isBuffer(mediaInput) ? mediaInput : { url: mediaInput };
+    // firstFrameLength/firstFrameSidecar must ride IN the input: fields
+    // assigned on the returned proto instance are silently dropped by
+    // the next Message.encode round-trip.
+    const preparedMedia = await (0, import_messages.prepareWAMessageMedia)({
+      sticker: stickerSource,
+      ...(extraFields || {})
+    }, { upload });
     const node = preparedMedia.stickerMessage;
     node.height = 64;
     node.width = 64;
@@ -147,22 +172,23 @@ async function prepareStickerMessage(source, { upload, isAnimated } = {}) {
   if (animated) {
     const firstFrameLen = extractFirstFrameLength(buffer);
     if (firstFrameLen && firstFrameLen > 0 && firstFrameLen < buffer.length) {
-      const tempFilePath = import_node_path.default.join(import_node_os.default.tmpdir(), `sticker_rx_${Date.now()}_${Math.random().toString(36).slice(2)}.webp`);
-      await import_node_fs.promises.writeFile(tempFilePath, buffer);
+      // The sidecar must be derived from the SAME media key the upload
+      // encrypts the sticker with. prepareWAMessageMedia generates the
+      // key internally, so we generate ours and thread it through the
+      // supported `mediaKey` input field — one upload, consistent keys.
+      const mediaKey = (0, import_node_crypto.randomBytes)(32);
       try {
-        const node = await baseNode(tempFilePath);
-        node.firstFrameLength = firstFrameLen;
-        if (node.mediaKey) {
-          const mediaKeyBuf = Buffer.isBuffer(node.mediaKey) ? node.mediaKey : Buffer.from(node.mediaKey);
-          try {
-            node.firstFrameSidecar = computeFirstFrameSidecar(mediaKeyBuf, buffer.subarray(0, firstFrameLen));
-          } catch {
-          }
-        }
-        return node;
-      } finally {
-        await import_node_fs.promises.unlink(tempFilePath).catch(() => {
+        const firstFrameSidecar = computeFirstFrameSidecar(mediaKey, buffer.subarray(0, firstFrameLen));
+        const node = await baseNode(buffer, {
+          firstFrameLength: firstFrameLen,
+          firstFrameSidecar,
+          mediaKey
         });
+        if (node.firstFrameLength === firstFrameLen) {
+          return node;
+        }
+      } catch {
+        // sidecar is best-effort; sticker still sends without it
       }
     }
   }

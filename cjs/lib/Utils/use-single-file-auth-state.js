@@ -24,7 +24,16 @@ var import_promises = require("node:fs/promises");
 var import_WAProto = require("../../WAProto/index.js");
 var import_Addon = require("../Addon/index.js");
 var import_auth_utils = require("./auth-utils.js");
+var import_use_multi_file_auth_state = require("./use-multi-file-auth-state.js");
 var import_generics = require("./generics.js");
+const TYPES_LONGEST_FIRST = [...import_use_multi_file_auth_state.SIGNAL_DATA_TYPES].sort((a, b) => b.length - a.length);
+const splitStoreKey = (key) => {
+  for (const type of TYPES_LONGEST_FIRST) {
+    if (key.startsWith(type))
+      return [type, key.slice(type.length)];
+  }
+  return [void 0, void 0];
+};
 const FLUSH_DELAY_MS = 3e3;
 const files = /* @__PURE__ */ new Map();
 const useSingleFileAuthState = async (fileName) => {
@@ -37,15 +46,31 @@ const useSingleFileAuthState = async (fileName) => {
   const store = /* @__PURE__ */ Object.create(null);
   let ver = 0, saved = 0, timer = null;
   await mutex.runExclusive(async () => {
-    try {
-      Object.assign(store, JSON.parse(await (0, import_promises.readFile)(fileName, "utf-8"), import_generics.BufferJSON.reviver));
-    } catch (err) {
-      if (err.code === "EISDIR")
-        throw new Error(`found something that is not a file at ${fileName}, either delete it or specify a different location`);
-      if (err.code !== "ENOENT")
-        await (0, import_promises.rename)(fileName, fileName + ".corrupt").catch(() => {
-        });
+    let firstCorrupt;
+    for (const path of [fileName, fileName + ".bak"]) {
+      let raw;
+      try {
+        raw = await (0, import_promises.readFile)(path, "utf-8");
+      } catch (err) {
+        if (err.code === "EISDIR")
+          throw new Error(`found something that is not a file at ${path}, either delete it or specify a different location`);
+        if (err.code === "ENOENT")
+          continue;
+        throw err;
+      }
+      try {
+        if (!raw.trim())
+          throw new SyntaxError("empty file");
+        Object.assign(store, JSON.parse(raw, import_generics.BufferJSON.reviver));
+        if (path !== fileName)
+          console.warn("[baileys:auth-state] auth file unreadable, recovered from .bak:", fileName);
+        return;
+      } catch (cause) {
+        firstCorrupt ?? (firstCorrupt = { path, cause });
+      }
     }
+    if (firstCorrupt)
+      throw new import_use_multi_file_auth_state.AuthFileCorruptError(firstCorrupt.path, firstCorrupt.cause);
   });
   const flush = () => {
     clearTimeout(timer);
@@ -65,6 +90,10 @@ const useSingleFileAuthState = async (fileName) => {
         } finally {
           await fh.close();
         }
+        await (0, import_promises.rename)(fileName, fileName + ".bak").catch((err) => {
+          if (err.code !== "ENOENT")
+            throw err;
+        });
         await (0, import_promises.rename)(tempFile, fileName);
         saved = v;
       } catch {
@@ -103,6 +132,34 @@ const useSingleFileAuthState = async (fileName) => {
               else
                 delete store[type + id];
             }
+          }
+          ver++;
+          schedule();
+        },
+        list: async function* (type) {
+          for (const key of Object.keys(store)) {
+            const [t, id] = splitStoreKey(key);
+            if (t !== type || !store[key])
+              continue;
+            const value = store[key];
+            yield [id, type === "app-state-sync-key" ? import_WAProto.proto.Message.AppStateSyncKeyData.fromObject(value) : value];
+          }
+        },
+        listIds: async function* (type) {
+          for (const key of Object.keys(store)) {
+            const [t, id] = splitStoreKey(key);
+            if (t === type && store[key])
+              yield id;
+          }
+        },
+        /** delete every key (optionally of one type); creds are kept */
+        clear: (type) => {
+          for (const key of Object.keys(store)) {
+            if (key === "creds")
+              continue;
+            const [t] = splitStoreKey(key);
+            if (!type || t === type)
+              delete store[key];
           }
           ver++;
           schedule();

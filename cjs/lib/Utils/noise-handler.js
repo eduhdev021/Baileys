@@ -17,7 +17,8 @@ var __copyProps = (to, from, except, desc) => {
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 var noise_handler_exports = {};
 __export(noise_handler_exports, {
-  makeNoiseHandler: () => makeNoiseHandler
+  makeNoiseHandler: () => makeNoiseHandler,
+  verifyNoiseCertificateChain: () => verifyNoiseCertificateChain
 });
 module.exports = __toCommonJS(noise_handler_exports);
 var import_WAProto = require("../../WAProto/index.js");
@@ -57,7 +58,55 @@ class TransportState {
     return (0, import_crypto.aesDecryptGCM)(ciphertext, this.decKey, this.iv, EMPTY_BUFFER);
   }
 }
-const makeNoiseHandler = ({ keyPair: { private: privateKey, public: publicKey }, NOISE_HEADER, logger, routingInfo }) => {
+const invalidCertificate = (message) => new import_Addon.HttpError(message, { statusCode: 400 });
+const parseNoiseCertificate = (cert, name) => {
+  if (!cert?.details?.length || !cert?.signature?.length) {
+    throw invalidCertificate(`invalid noise ${name} certificate`);
+  }
+  let details;
+  try {
+    details = import_WAProto.proto.CertChain.NoiseCertificate.Details.decode(cert.details);
+  } catch {
+    throw invalidCertificate(`invalid noise ${name} certificate details`);
+  }
+  const { serial, issuerSerial, key } = details;
+  if (serial === null || serial === void 0) {
+    throw invalidCertificate(`noise ${name} certificate is missing its serial`);
+  }
+  if (issuerSerial === null || issuerSerial === void 0) {
+    throw invalidCertificate(`noise ${name} certificate is missing its issuer serial`);
+  }
+  if (!key?.length) {
+    throw invalidCertificate(`noise ${name} certificate is missing its key`);
+  }
+  return { serial, issuerSerial, key, details: cert.details, signature: cert.signature };
+};
+const verifyNoiseCertificateChain = (certChain, serverStaticKey, root = { publicKey: import_Defaults.WA_CERT_DETAILS.PUBLIC_KEY, serial: import_Defaults.WA_CERT_DETAILS.SERIAL }) => {
+  let decoded;
+  try {
+    decoded = import_WAProto.proto.CertChain.decode(certChain);
+  } catch {
+    throw invalidCertificate("invalid noise certificate chain");
+  }
+  const intermediate = parseNoiseCertificate(decoded.intermediate, "intermediate");
+  if (intermediate.issuerSerial !== (root.serial ?? 0)) {
+    throw invalidCertificate("noise intermediate certificate was not issued by the root");
+  }
+  if (!import_crypto.Curve.verify(Buffer.from(root.publicKey), intermediate.details, intermediate.signature)) {
+    throw invalidCertificate("noise intermediate certificate signature invalid");
+  }
+  const leaf = parseNoiseCertificate(decoded.leaf, "leaf");
+  if (leaf.issuerSerial !== intermediate.serial) {
+    throw invalidCertificate("noise leaf certificate was not issued by the intermediate");
+  }
+  if (!import_crypto.Curve.verify(intermediate.key, leaf.details, leaf.signature)) {
+    throw invalidCertificate("noise certificate signature invalid");
+  }
+  if (!Buffer.from(leaf.key).equals(Buffer.from(serverStaticKey))) {
+    throw invalidCertificate("noise leaf certificate key does not match the server static key");
+  }
+};
+const makeNoiseHandler = ({ keyPair: { private: privateKey, public: publicKey }, NOISE_HEADER, logger, routingInfo, certificateRoot }) => {
   logger = logger.child({ class: "ns" });
   const data = Buffer.from(import_Defaults.NOISE_MODE);
   let hash = data.byteLength === 32 ? data : (0, import_crypto.sha256)(data);
@@ -156,31 +205,15 @@ const makeNoiseHandler = ({ keyPair: { private: privateKey, public: publicKey },
     mixIntoKey,
     finishInit,
     processHandshake: ({ serverHello }, noiseKey) => {
+      if (!serverHello?.ephemeral?.length || !serverHello.static?.length || !serverHello.payload?.length) {
+        throw new import_Addon.HttpError("invalid noise server hello", { statusCode: 400 });
+      }
       authenticate(serverHello.ephemeral);
       mixIntoKey(import_crypto.Curve.sharedKey(privateKey, serverHello.ephemeral));
-      const decStaticContent = decrypt(serverHello.static);
-      mixIntoKey(import_crypto.Curve.sharedKey(privateKey, decStaticContent));
-      const certDecoded = decrypt(serverHello.payload);
-      const { intermediate: certIntermediate, leaf } = import_WAProto.proto.CertChain.decode(certDecoded);
-      if (!leaf?.details || !leaf?.signature) {
-        throw new import_Addon.HttpError("invalid noise leaf certificate", { statusCode: 400 });
-      }
-      if (!certIntermediate?.details || !certIntermediate?.signature) {
-        throw new import_Addon.HttpError("invalid noise intermediate certificate", { statusCode: 400 });
-      }
-      const details = import_WAProto.proto.CertChain.NoiseCertificate.Details.decode(certIntermediate.details);
-      const { issuerSerial } = details;
-      const verify = import_crypto.Curve.verify(details.key, leaf.details, leaf.signature);
-      const verifyIntermediate = import_crypto.Curve.verify(import_Defaults.WA_CERT_DETAILS.PUBLIC_KEY, certIntermediate.details, certIntermediate.signature);
-      if (!verify) {
-        throw new import_Addon.HttpError("noise certificate signature invalid", { statusCode: 400 });
-      }
-      if (!verifyIntermediate) {
-        throw new import_Addon.HttpError("noise intermediate certificate signature invalid", { statusCode: 400 });
-      }
-      if (issuerSerial !== import_Defaults.WA_CERT_DETAILS.SERIAL) {
-        throw new import_Addon.HttpError("certification match failed", { statusCode: 400 });
-      }
+      const serverStaticKey = decrypt(serverHello.static);
+      mixIntoKey(import_crypto.Curve.sharedKey(privateKey, serverStaticKey));
+      const certificate = decrypt(serverHello.payload);
+      verifyNoiseCertificateChain(certificate, serverStaticKey, certificateRoot);
       const keyEnc = encrypt(noiseKey.public);
       mixIntoKey(import_crypto.Curve.sharedKey(noiseKey.private, serverHello.ephemeral));
       return keyEnc;
@@ -219,5 +252,6 @@ const makeNoiseHandler = ({ keyPair: { private: privateKey, public: publicKey },
 };
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
-  makeNoiseHandler
+  makeNoiseHandler,
+  verifyNoiseCertificateChain
 });

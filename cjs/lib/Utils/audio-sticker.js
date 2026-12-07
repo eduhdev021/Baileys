@@ -127,7 +127,9 @@ function isAudioSticker(message) {
   return Boolean(audioDoSticker(sticker) || message.audioMessage || pickField(message.$unknowns, FIELD_STICKER_AUDIO));
 }
 function computeFirstFrameSidecar(mediaKey, firstFrameBuf) {
-  const derived = (0, import_node_crypto.hkdfSync)("sha256", mediaKey, Buffer.alloc(32), Buffer.from("WhatsApp Image Keys"), 112);
+  // node:crypto hkdfSync returns a bare ArrayBuffer on modern Node —
+  // wrap it so .subarray() is available on the derived key material.
+  const derived = Buffer.from((0, import_node_crypto.hkdfSync)("sha256", mediaKey, Buffer.alloc(32), Buffer.from("WhatsApp Image Keys"), 112));
   const encKey = derived.subarray(0, 32);
   const macKey = derived.subarray(32, 64);
   const iv = Buffer.alloc(16, 0);
@@ -175,24 +177,22 @@ function stickerContextInfo(quotedRef) {
   return info;
 }
 function buildAudioStickerPayload(stickerMessage, audioMessage, quotedRef) {
-  const audioField = lengthDelimitedField(
-    FIELD_STICKER_AUDIO,
-    import_WAProto.proto.Message.AudioMessage.encode(audioMessage).finish()
-  );
+  // The fork's proto DECLARES both fields we used to hand-craft as $unknowns:
+  //   StickerMessage.audioMessage  (field 26)
+  //   Message.audioStickerMessage  (field 134 → FutureProofMessage)
+  // Using the declared fields produces the exact same wire bytes as the
+  // hand-crafted unknowns did, but survives decode() on any peer that knows
+  // the schema — no fragile manual varint packing.
   const innerMessage = {
     stickerMessage: {
       ...stickerMessage,
-      $unknowns: [...stickerMessage.$unknowns ?? [], audioField]
+      audioMessage
     }
   };
-  const audioStickerBytes = import_WAProto.proto.Message.FutureProofMessage.encode({
-    message: innerMessage
-  }).finish();
   const messageSecret = (0, import_node_crypto.randomBytes)(32);
   const payload = {
     audioStickerMessage: { message: innerMessage },
-    messageContextInfo: { messageSecret },
-    $unknowns: [lengthDelimitedField(FIELD_AUDIO_STICKER, audioStickerBytes)]
+    messageContextInfo: { messageSecret }
   };
   const contextInfo = stickerContextInfo(quotedRef);
   if (contextInfo)

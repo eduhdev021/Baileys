@@ -22,6 +22,7 @@ __export(cache_exports, {
 module.exports = __toCommonJS(cache_exports);
 function createCache(options = {}) {
   const max = Number.isFinite(options.max) && options.max > 0 ? Math.floor(options.max) : Infinity;
+  const dispose = typeof options.dispose === "function" ? options.dispose : null;
   const entries = /* @__PURE__ */ new Map();
   const stats = { hits: 0, misses: 0 };
   let sweepTimer = null;
@@ -33,18 +34,28 @@ function createCache(options = {}) {
     if (!Number.isFinite(n) || n <= 0) return 0;
     return n * 1e3;
   }
+  function runDispose(value, key) {
+    if (!dispose) return;
+    try {
+      dispose(value, key);
+    } catch {
+    }
+  }
   function sweep() {
     const now = Date.now();
     for (const [key, entry] of entries) {
       if (entry.expiresAt !== 0 && entry.expiresAt <= now) {
         entries.delete(key);
+        runDispose(entry.value, key);
       }
     }
   }
   function evictOverflow() {
     while (entries.size > max) {
       const oldest = entries.keys().next().value;
+      const entry = entries.get(oldest);
       entries.delete(oldest);
+      if (entry !== void 0) runDispose(entry.value, oldest);
     }
   }
   function touch(key, entry) {
@@ -69,7 +80,10 @@ function createCache(options = {}) {
       if (closed) return void 0;
       const entry = entries.get(key);
       if (entry === void 0 || isExpired(entry)) {
-        if (entry !== void 0) entries.delete(key);
+        if (entry !== void 0) {
+          entries.delete(key);
+          runDispose(entry.value, key);
+        }
         stats.misses++;
         return void 0;
       }
@@ -84,6 +98,7 @@ function createCache(options = {}) {
       if (entry === void 0) return false;
       if (isExpired(entry)) {
         entries.delete(key);
+        runDispose(entry.value, key);
         return false;
       }
       touch(key, entry);
@@ -94,7 +109,11 @@ function createCache(options = {}) {
       const list = keys.length === 1 && Array.isArray(keys[0]) ? keys[0] : keys;
       let deleted = 0;
       for (const key of list) {
-        if (entries.delete(key)) deleted++;
+        const entry = entries.get(key);
+        if (entries.delete(key)) {
+          deleted++;
+          if (entry !== void 0) runDispose(entry.value, key);
+        }
       }
       return deleted;
     },
@@ -125,6 +144,9 @@ function createCache(options = {}) {
     },
     /** Removes every entry from the cache. */
     flushAll() {
+      for (const [key, entry] of entries) {
+        runDispose(entry.value, key);
+      }
       entries.clear();
     },
     /** Returns every live (non-expired) key. */

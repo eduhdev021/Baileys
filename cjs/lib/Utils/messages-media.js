@@ -52,6 +52,7 @@ __export(messages_media_exports, {
   getUrlFromDirectPath: () => getUrlFromDirectPath,
   getWAUploadToServer: () => getWAUploadToServer,
   hkdfInfoKey: () => hkdfInfoKey,
+  isWhatsAppMediaHost: () => isWhatsAppMediaHost,
   mediaMessageSHA256B64: () => mediaMessageSHA256B64,
   toBuffer: () => toBuffer,
   toReadable: () => toReadable,
@@ -73,8 +74,9 @@ var import_WABinary = require("../WABinary/index.js");
 var import_crypto = require("./crypto.js");
 var import_generics = require("./generics.js");
 let imageProcessingLibrary;
+let imageLibraryResolved = false;
 const getImageProcessingLibrary = async () => {
-  if (imageProcessingLibrary) {
+  if (imageLibraryResolved) {
     return imageProcessingLibrary;
   }
   const [image, jimp, sharp] = await Promise.all([
@@ -92,8 +94,9 @@ const getImageProcessingLibrary = async () => {
   } else if (sharp) {
     imageProcessingLibrary = { sharp };
   } else {
-    throw new import_Addon.HttpError("No image processing library available");
+    imageProcessingLibrary = {};
   }
+  imageLibraryResolved = true;
   return imageProcessingLibrary;
 };
 const hkdfInfoKey = (type) => {
@@ -276,12 +279,6 @@ async function getAudioData(buffer, logger) {
     logger?.debug("Failed to get audio data: " + e);
   }
 }
-/**
- * Returns the duration (in seconds) of an audio buffer, path or stream.
- * API-compatible with the original Baileys `getAudioDuration`; implemented on
- * top of the fork's ffmpeg-based `getAudioWaveform` (which already decodes the
- * audio and reports `durationSeconds`), so no extra dependency is needed.
- */
 async function getAudioDuration(buffer) {
   const result = await (0, import_Addon.getAudioWaveform)(buffer);
   return result?.durationSeconds;
@@ -305,18 +302,24 @@ const getStream = async (item, opts) => {
   if (Buffer.isBuffer(item)) {
     return { stream: toReadable(item), type: "buffer" };
   }
-  if ("stream" in item) {
+  if (typeof item === "string") {
+    return { stream: (0, import_node_fs.createReadStream)(item), type: "file" };
+  }
+  if (typeof item === "object" && item != null && "stream" in item) {
     return { stream: item.stream, type: "readable" };
   }
-  const urlStr = item.url.toString();
-  if (urlStr.startsWith("data:")) {
-    const buffer = Buffer.from(urlStr.split(",")[1], "base64");
-    return { stream: toReadable(buffer), type: "buffer" };
+  if (typeof item === "object" && item != null && typeof item.url === "string") {
+    const urlStr = item.url;
+    if (urlStr.startsWith("data:")) {
+      const buffer = Buffer.from(urlStr.split(",")[1], "base64");
+      return { stream: toReadable(buffer), type: "buffer" };
+    }
+    if (urlStr.startsWith("http://") || urlStr.startsWith("https://")) {
+      return { stream: await getHttpStream(urlStr, opts), type: "remote" };
+    }
+    return { stream: (0, import_node_fs.createReadStream)(item.url), type: "file" };
   }
-  if (urlStr.startsWith("http://") || urlStr.startsWith("https://")) {
-    return { stream: await getHttpStream(item.url, opts), type: "remote" };
-  }
-  return { stream: (0, import_node_fs.createReadStream)(item.url), type: "file" };
+  throw new import_Addon.HttpError("Invalid media input: expected Buffer, stream, { url } or file path", { statusCode: 400, data: { type: typeof item } });
 };
 async function generateThumbnail(file, mediaType, options) {
   let thumbnail;
@@ -343,12 +346,38 @@ async function generateThumbnail(file, mediaType, options) {
     originalImageDimensions
   };
 }
+const MAX_MEDIA_REDIRECTS = 5;
 const getHttpStream = async (url, options = {}) => {
-  const response = await fetch(url.toString(), {
-    dispatcher: options.dispatcher,
-    method: "GET",
-    headers: options.headers
-  });
+  const { isAllowedRedirect } = options;
+  let current = new import_node_url.URL(url.toString());
+  const initialOrigin = current.origin;
+  let response;
+  for (let redirects = 0; ; redirects++) {
+    const headers = new Headers(options.headers);
+    if (current.origin !== initialOrigin) {
+      headers.delete("authorization");
+      headers.delete("cookie");
+      headers.delete("proxy-authorization");
+    }
+    response = await fetch(current.toString(), {
+      dispatcher: options.dispatcher,
+      method: "GET",
+      headers,
+      signal: options.signal,
+      redirect: isAllowedRedirect ? "manual" : "follow"
+    });
+    const location = response.headers.get("location");
+    if (!isAllowedRedirect || response.status < 300 || response.status >= 400 || !location) {
+      break;
+    }
+    await response.body?.cancel().catch(() => {
+    });
+    const next = new import_node_url.URL(location, current);
+    if (redirects >= MAX_MEDIA_REDIRECTS || !isAllowedRedirect(next)) {
+      throw new import_Addon.HttpError("Media redirect is not allowed", { statusCode: 400, data: { url: next.host } });
+    }
+    current = next;
+  }
   if (!response.ok) {
     throw new import_Addon.HttpError(`Failed to fetch stream from ${url}`, { statusCode: response.status, data: { url } });
   }
@@ -441,28 +470,78 @@ const AES_CHUNK_SIZE = 16;
 const toSmallestChunkSize = (num) => {
   return Math.floor(num / AES_CHUNK_SIZE) * AES_CHUNK_SIZE;
 };
-const getUrlFromDirectPath = (directPath, host = DEF_MEDIA_HOST) => `https://${host}${directPath}`;
+const invalidMediaUrl = (message) => new import_Addon.HttpError(message, { statusCode: 400 });
+const getUrlFromDirectPath = (directPath, host = DEF_MEDIA_HOST) => {
+  if (typeof directPath !== "string" || !directPath.startsWith("/") || directPath.startsWith("//")) {
+    throw invalidMediaUrl("Invalid media directPath");
+  }
+  const url = `https://${host}${directPath}`;
+  let parsed;
+  let expectedHost;
+  try {
+    parsed = new import_node_url.URL(url);
+    expectedHost = new import_node_url.URL(`https://${host}`).host;
+  } catch {
+    throw invalidMediaUrl("Invalid media URL");
+  }
+  if (parsed.protocol !== "https:" || parsed.host !== expectedHost) {
+    throw invalidMediaUrl("Invalid media URL");
+  }
+  return url;
+};
 const PLACEHOLDER_MEDIA_HOST = "a.whatsapp.net";
-const extractHost = (url) => {
+const MEDIA_HOST_DOMAIN = "whatsapp.net";
+const isWhatsAppMediaHost = (host) => {
+  const hostname = String(host).toLowerCase();
+  return hostname !== PLACEHOLDER_MEDIA_HOST && hostname.endsWith(`.${MEDIA_HOST_DOMAIN}`);
+};
+const parseTrustedMediaUrl = (url) => {
   if (!url)
     return void 0;
   try {
-    const host = new import_node_url.URL(url).host;
-    return host === PLACEHOLDER_MEDIA_HOST ? void 0 : host;
+    const parsed = new import_node_url.URL(url);
+    if (parsed.protocol !== "https:" || parsed.port || parsed.username || parsed.password || !isWhatsAppMediaHost(parsed.hostname)) {
+      return void 0;
+    }
+    return parsed;
   } catch {
     return void 0;
   }
 };
+const mediaRedirectGuard = (downloadUrl) => {
+  const initialHost = new import_node_url.URL(downloadUrl).host;
+  return (next) => next.protocol === "https:" && !next.username && !next.password && (next.host === initialHost || !next.port && isWhatsAppMediaHost(next.hostname));
+};
 const downloadContentFromMessage = async ({ mediaKey, directPath, url }, type, opts = {}) => {
-  const fallbackHost = opts.host ?? extractHost(url);
-  const downloadUrl = directPath ? getUrlFromDirectPath(directPath, fallbackHost) : url;
+  const trustedUrl = parseTrustedMediaUrl(url);
+  let downloadUrl;
+  if (directPath) {
+    downloadUrl = getUrlFromDirectPath(directPath, opts.host ?? trustedUrl?.host);
+  } else if (url) {
+    if (!trustedUrl) {
+      throw invalidMediaUrl("Media URL is not on a WhatsApp media host");
+    }
+    downloadUrl = trustedUrl.toString();
+  }
   if (!downloadUrl) {
-    throw new import_Addon.HttpError("No valid media URL or directPath present in message", { statusCode: 400 });
+    throw invalidMediaUrl("No valid media URL or directPath present in message");
   }
   const keys = await getMediaKeys(mediaKey, type);
-  return downloadEncryptedContent(downloadUrl, keys, opts);
+  if (opts.verifyMac !== false && !opts.startByte && !opts.endByte) {
+    const { WaMediaCrypto } = await import("./media-crypto-stream.js");
+    const rawStream = await getHttpStream(downloadUrl, { ...opts.options || {}, headers: { Origin: import_Defaults.DEFAULT_ORIGIN }, isAllowedRedirect: mediaRedirectGuard(downloadUrl) });
+    const { plaintext, metadata } = await WaMediaCrypto.decryptStream(rawStream, type, mediaKey, {
+      fileSha256: opts.fileSha256,
+      fileEncSha256: opts.fileEncSha256,
+      skipMacVerification: opts.skipMacVerification === true
+    });
+    plaintext.verify = metadata;
+    return plaintext;
+  }
+  return downloadEncryptedContent(downloadUrl, opts.skipMacVerification === true ? { ...keys, macKey: void 0 } : keys, opts);
 };
-const downloadEncryptedContent = async (downloadUrl, { cipherKey, iv }, { startByte, endByte, options } = {}) => {
+const MEDIA_MAC_LENGTH = 10;
+const downloadEncryptedContent = async (downloadUrl, { cipherKey, iv, macKey }, { startByte, endByte, options } = {}) => {
   let bytesFetched = 0;
   let startChunk = 0;
   let firstBlockIsIV = false;
@@ -488,10 +567,12 @@ const downloadEncryptedContent = async (downloadUrl, { cipherKey, iv }, { startB
   }
   const fetched = await getHttpStream(downloadUrl, {
     ...options || {},
-    headers
+    headers,
+    isAllowedRedirect: mediaRedirectGuard(downloadUrl)
   });
   let remainingBytes = Buffer.from([]);
   let aes;
+  const hmac = !startByte && !endByte && macKey ? Crypto.createHmac("sha256", macKey).update(iv) : void 0;
   const pushBytes = (bytes, push) => {
     if (startByte || endByte) {
       const start = bytesFetched >= startByte ? void 0 : Math.max(startByte - bytesFetched, 0);
@@ -505,9 +586,11 @@ const downloadEncryptedContent = async (downloadUrl, { cipherKey, iv }, { startB
   const output = new import_node_stream.Transform({
     transform(chunk, _, callback) {
       let data = remainingBytes.length ? Buffer.concat([remainingBytes, chunk]) : chunk;
-      const decryptLength = toSmallestChunkSize(data.length);
+      const reserved = hmac ? MEDIA_MAC_LENGTH : 0;
+      const decryptLength = toSmallestChunkSize(Math.max(data.length - reserved, 0));
       remainingBytes = data.slice(decryptLength);
       data = data.slice(0, decryptLength);
+      hmac?.update(data);
       if (!aes) {
         let ivValue = iv;
         if (firstBlockIsIV) {
@@ -528,6 +611,18 @@ const downloadEncryptedContent = async (downloadUrl, { cipherKey, iv }, { startB
     },
     final(callback) {
       try {
+        if (hmac) {
+          if (remainingBytes.length !== MEDIA_MAC_LENGTH) {
+            throw new import_Addon.HttpError("Media file is truncated or malformed", { statusCode: 400 });
+          }
+          const expectedMac = hmac.digest().subarray(0, MEDIA_MAC_LENGTH);
+          if (!Crypto.timingSafeEqual(expectedMac, remainingBytes)) {
+            throw new import_Addon.HttpError("Media MAC mismatch", { statusCode: 400 });
+          }
+        }
+        if (!aes) {
+          throw new import_Addon.HttpError("Media file is empty", { statusCode: 400 });
+        }
         pushBytes(aes.final(), (b) => this.push(b));
         callback();
       } catch (error) {
@@ -535,7 +630,9 @@ const downloadEncryptedContent = async (downloadUrl, { cipherKey, iv }, { startB
       }
     }
   });
-  return fetched.pipe(output, { end: true });
+  (0, import_node_stream.pipeline)(fetched, output, () => {
+  });
+  return output;
 };
 function extensionForMediaMessage(message) {
   const getExtension = (mimetype) => mimetype.split(";")[0]?.split("/")[1];
@@ -545,7 +642,11 @@ function extensionForMediaMessage(message) {
     extension = ".jpeg";
   } else {
     const messageContent = message[type];
-    extension = getExtension(messageContent.mimetype);
+    const mimetype = messageContent?.mimetype;
+    if (!mimetype) {
+      throw new import_Addon.HttpError("Invalid media message: no media content found to derive extension from", { statusCode: 400 });
+    }
+    extension = getExtension(mimetype);
   }
   return extension;
 }
@@ -796,7 +897,7 @@ const MEDIA_RETRY_STATUS_MAP = {
   generateThumbnail,
   getAudioData,
   getAudioDuration,
-  getAudioWaveform: import_Addon.getAudioWaveform,
+  getAudioWaveform,
   getHttpStream,
   getImageProcessingLibrary,
   getMediaKeys,
@@ -806,6 +907,7 @@ const MEDIA_RETRY_STATUS_MAP = {
   getUrlFromDirectPath,
   getWAUploadToServer,
   hkdfInfoKey,
+  isWhatsAppMediaHost,
   mediaMessageSHA256B64,
   toBuffer,
   toReadable,

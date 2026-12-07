@@ -29,6 +29,7 @@ var import_sender_key_name = require("./Group/sender-key-name.js");
 var import_sender_key_record = require("./Group/sender-key-record.js");
 var import_Group = require("./Group/index.js");
 var import_lid_mapping = require("./lid-mapping.js");
+const SENDER_KEY_GROUP_ID = /^(?:\d+(?:-\d+)?@g\.us|(?:status|\d+)@broadcast)$/;
 function extractIdentityFromPkmsg(ciphertext) {
   try {
     if (!ciphertext || ciphertext.length < 2) {
@@ -52,6 +53,7 @@ function makeLibSignalRepository(auth, logger, pnToLIDFunc) {
   const storage = signalStorage(auth, lidMapping);
   const parsedKeys = auth.keys;
   const migratedSessionCache = (0, import_Addon.createCache)({
+    max: 2048,
     ttl: 3 * 24 * 60 * 60
     // 3 days
   });
@@ -77,6 +79,9 @@ function makeLibSignalRepository(auth, logger, pnToLIDFunc) {
       const builder = new import_Group.GroupSessionBuilder(storage);
       if (!item.groupId) {
         throw new Error("Group ID is required for sender key distribution message");
+      }
+      if (typeof item.groupId !== "string" || !SENDER_KEY_GROUP_ID.test(item.groupId)) {
+        throw new Error("Invalid group ID in sender key distribution message");
       }
       const senderName = jidToSignalSenderKeyName(item.groupId, authorJid);
       const senderMsg = new import_Group.SenderKeyDistributionMessage(null, null, null, null, item.axolotlSenderKeyDistributionMessage);

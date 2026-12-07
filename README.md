@@ -1,18 +1,46 @@
+<div align="center">
+
 # @eduh_dev021/baileys
 
-<p align="center">
-  <img src="./assets/banner.png" alt="Baileys" width="100%" />
+### The Next Generation of WhatsApp Web Development 🚀
+
+**A complete, production-grade WhatsApp Web library for Node.js — zero WASM, pure TypeScript crypto, ESM + CommonJS. Ships with `@napi-rs/image` for fast image processing; `sharp` is optional.**
+
+<p>
+  <img src="https://img.shields.io/npm/v/@eduh_dev021/baileys?color=CD34D1&label=npm&logo=npm&style=for-the-badge" alt="npm version">
+  <img src="https://img.shields.io/node/v/@eduh_dev021/baileys?color=339933&label=node&logo=node.js&logoColor=white&style=for-the-badge" alt="node version">
+  <img src="https://img.shields.io/npm/dm/@eduh_dev021/baileys?color=CB3837&label=downloads&logo=npm&style=for-the-badge" alt="downloads">
+</p>
+<p>
+  <img src="https://img.shields.io/npm/l/@eduh_dev021/baileys?color=blue&style=for-the-badge" alt="license">
+  <img src="https://img.shields.io/badge/builds-ESM%20%2B%20CJS-0A7EA4?style=for-the-badge&logo=javascript&logoColor=F7DF1E" alt="ESM + CJS">
+  <img src="https://img.shields.io/badge/dependencies-2%20(ws%2Bnapi--rs)-2EA44F?style=for-the-badge&logo=nodedotjs&logoColor=white" alt="two runtime dependencies">
+  <img src="https://img.shields.io/badge/WASM-none-e34f26?style=for-the-badge&logo=webassembly&logoColor=white" alt="no WASM">
+</p>
+<p>
+  <img src="https://img.shields.io/badge/tests-506%20%E2%9C%85-2EA44F?style=for-the-badge" alt="tests">
+  <img src="https://img.shields.io/badge/TypeScript-100%25-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript">
+  <img src="https://img.shields.io/badge/type%20coverage-types%20%2B%20JSDoc-8B5CF6?style=for-the-badge" alt="typed">
 </p>
 
-![npm version](https://img.shields.io/npm/v/@eduh_dev021/baileys)
-![node version](https://img.shields.io/node/v/@eduh_dev021/baileys)
-![license](https://img.shields.io/npm/l/@eduh_dev021/baileys)
-![downloads](https://img.shields.io/npm/dm/@eduh_dev021/baileys)
-![builds](https://img.shields.io/badge/builds-ESM%20%2B%20CJS-blue)
+<p>
+  <a href="#-features">✨ Features</a> •
+  <a href="#-installation">📦 Installation</a> •
+  <a href="#-quick-start-connect-to-whatsapp">⚡ Quick start</a> •
+  <a href="#sending-messages">💬 Sending</a> •
+  <a href="#-sticker-pack">🎨 Stickers</a> •
+  <a href="#-interactive-messages">🔘 Interactive</a> •
+  <a href="#newsletters-channels">📢 Channels</a> •
+  <a href="#complete-socket-method-reference">📖 API reference</a>
+</p>
 
-**A complete, production-grade WhatsApp Web library for Node.js.** No browser. No WhatsApp Business API. No WASM binaries. **Zero runtime dependencies.** Connect with a QR code or a pairing code and automate everything WhatsApp can do: text, media, stickers, albums, interactive buttons, carousels, native flows, rich messages, polls, events, groups, communities, channels, business tools and more.
+<p><sub>No browser. No WhatsApp Business API. No WASM binaries. Pure TypeScript crypto inside the package — the only runtime dependencies are <code>ws</code> and <code>@napi-rs/image</code> (prebuilt native bindings, no compile step).</sub></p>
 
-Built as a drop-in replacement for the Baileys v7 API — if your code works with Baileys-style libraries, it works here by changing only the import line. Every internal dependency (crypto, QR, ZIP, media probing, caching, locking) is implemented in pure JavaScript inside the package, so `npm install` pulls no binaries and no transitive packages.
+</div>
+
+---
+
+If your code works with Baileys-style libraries, it works here by changing only the import line:
 
 ```bash
 npm install @eduh_dev021/baileys
@@ -20,70 +48,125 @@ npm install @eduh_dev021/baileys
 
 ---
 
-## Table of contents
+## 📑 Table of contents
 
-- [Features](#features)
-- [Requirements](#requirements)
-- [Installation](#installation)
-- [Quick start](#quick-start-connect-to-whatsapp)
-- [Saving your session (auth state)](#saving-your-session-auth-state)
-  - [JSON folder](#usemultifileauthstatefolder--json-folder)
-  - [Single JSON file](#usesinglefileauthstatefilename--one-json-file)
-  - [SQLite](#usesqliteauthstatedbpath-owneddatabase--sqlite)
+- [✨ Features](#-features)
+- [📋 Requirements](#-requirements)
+- [📦 Installation](#-installation)
+  - [Importing](#importing)
+  - [Deep imports and drop-in alias](#deep-imports-and-drop-in-alias)
+- [⚡ Quick start: connect to WhatsApp](#-quick-start-connect-to-whatsapp)
+  - [Connection lifecycle (autoConnect: false)](#connection-lifecycle-autoconnect-false)
+  - [Upgrading to 2.1.0 (security release)](#upgrading-to-210-security-release)
+  - [Upgrading to 2.0.0 (Baileys 7.1.0 parity)](#upgrading-to-200-baileys-710-parity)
+  - [`useMultiFileAuthState(folder)` — JSON folder](#usemultifileauthstatefolder--json-folder)
+  - [`useSingleFileAuthState(fileName)` — one JSON file](#usesinglefileauthstatefilename--one-json-file)
+  - [`useSqliteAuthState(dbPath?, ownedDatabase?)` — SQLite](#usesqliteauthstatedbpath-owneddatabase--sqlite)
+  - [Migrating between storages (migrateAuthState)](#migrating-between-storages-migrateauthstate)
   - [Any other database (MySQL, PostgreSQL, MongoDB, Redis...)](#any-other-database-mysql-postgresql-mongodb-redis)
-- [The store (`makeInMemoryStore`)](#the-store-makeinmemorystore)
-  - [Persisting to JSON](#persisting-the-store-to-a-json-file)
-  - [Persisting to SQL / any database](#persisting-the-store-to-sql-or-any-other-database)
-  - [Store API](#everything-the-store-offers)
-- [Socket configuration](#socket-configuration-makewasocket-options)
-- [WhatsApp IDs (JID and LID)](#whatsapp-ids-jid-and-lid)
-- [Sending messages](#sending-messages)
-  - [Text and formatting](#text)
-  - [Rich messages (code blocks, tables, LaTeX)](#rich-messages-code-blocks-tables-latex)
-  - [Media](#sending-media)
-  - [Sticker packs and albums](#sticker-pack)
-  - [Interactive: buttons, lists, template, native flow, carousel](#interactive-messages)
-  - [Other message options (AI icon, spoiler, view once...)](#other-message-options)
-  - [Status mentions](#status-mentions)
-  - [Commerce: product, order, invoice, payments](#commerce-messages)
-  - [Polls](#poll)
-  - [Phone number and privacy messages](#phone-number-and-privacy-messages)
-  - [Modifying messages](#modifying-messages)
-  - [Chat themes & animated wallpapers](#chat-themes-and-animated-wallpapers)
-- [Receiving messages and downloading media](#receiving-messages-and-downloading-media)
-- [Events](#everything-you-can-listen-to-events)
-- [Socket method reference](#complete-socket-method-reference)
-- [Practical guides](#practical-guides)
-  - [Find User ID (PN/LID)](#find-user-id-pnlid)
-  - [Image processing](#image-processing)
-  - [Add-on utilities](#add-on-utilities)
-- [Export reference](#complete-export-reference)
-- [Common problems](#common-problems)
-- [License](#license)
+  - [Logging out / removing the session](#logging-out--removing-the-session)
+  - [Persisting the store to a JSON file](#persisting-the-store-to-a-json-file)
+  - [Persisting the store to SQL or any other database](#persisting-the-store-to-sql-or-any-other-database)
+  - [Everything the store offers](#everything-the-store-offers)
+  - [Store options](#store-options)
+- [💬 Text](#-text)
+- [🧩 Rich messages (code blocks, tables, LaTeX)](#-rich-messages-code-blocks-tables-latex)
+- [📸 Sending media](#-sending-media)
+  - [🎨 Sticker pack](#-sticker-pack)
+  - [Album](#album)
+- [📍 Contact, location, event](#-contact-location-event)
+- [🧱 Other message options](#-other-message-options)
+- [👤 Usernames](#-usernames)
+- [🤖 Bots / Meta-AI](#-bots--meta-ai)
+- [📢 Channel directory](#-channel-directory)
+- [📢 Status mentions](#-status-mentions)
+- [🛒 Commerce messages](#-commerce-messages)
+- [📊 Poll](#-poll)
+- [🔐 Phone number and privacy messages](#-phone-number-and-privacy-messages)
+- [🔘 Interactive messages](#-interactive-messages)
+  - [Buttons](#buttons)
+  - [📋 List (classic section list)](#-list-classic-section-list)
+  - [🧾 Template buttons (hydrated template)](#-template-buttons-hydrated-template)
+  - [🎠 Carousel (cards)](#-carousel-cards)
+  - [Button, list and flow replies](#button-list-and-flow-replies)
+  - [Ad replies (link cards)](#ad-replies-link-cards)
+- [✏️ Modifying messages](#️-modifying-messages)
+- [🌈 Chat themes and animated wallpapers](#-chat-themes-and-animated-wallpapers)
+  - [Using `sock.sendMessage(jid, { chatTheme })`](#using-socksendmessagejid--chattheme-)
+  - [Dedicated socket helpers](#dedicated-socket-helpers)
+  - [Listening for chat theme changes](#listening-for-chat-theme-changes)
+  - [Download any media](#download-any-media)
+  - [Reading poll votes](#reading-poll-votes)
+  - [Connection and session](#connection-and-session)
+  - [Messages](#messages)
+  - [Chats and contacts](#chats-and-contacts)
+  - [Groups and calls](#groups-and-calls)
+  - [Newsletters (channels)](#newsletters-channels)
+  - [Labels](#labels)
+  - [Connection and pairing](#connection-and-pairing)
+  - [Presence, profile and privacy](#presence-profile-and-privacy)
+  - [Chats](#chats)
+  - [Media and uploads](#media-and-uploads)
+  - [Groups](#groups)
+  - [Communities (groups with linked groups)](#communities-groups-with-linked-groups)
+  - [Newsletters (channels)](#newsletters-channels)
+  - [Business, calls and advanced queries](#business-calls-and-advanced-queries)
+- [🔍 Find User ID (PN/LID)](#-find-user-id-pnlid)
+- [🖼️ Image processing](#️-image-processing)
+- [🧰 Add-on utilities](#-add-on-utilities)
+  - [`createCache(options?)` — TTL + LRU cache](#createcacheoptions--ttl--lru-cache)
+  - [`createMutex()` — async lock](#createmutex--async-lock)
+  - [`createQueue(concurrency?)` — bounded task queue](#createqueueconcurrency--bounded-task-queue)
+  - [`createZip(entries)` — in-memory ZIP builder](#createzipentries--in-memory-zip-builder)
+  - [`detectFileType(input)` — magic-byte detection](#detectfiletypeinput--magic-byte-detection)
+  - [`detectMediaInfo(input)` — dimensions and duration](#detectmediainfoinput--dimensions-and-duration)
+  - [`encodeQR(text)` — QR codes for the terminal and PNGs](#encodeqrtext--qr-codes-for-the-terminal-and-pngs)
+  - [`getAudioWaveform(input)` — voice-note waveform](#getaudiowaveforminput--voice-note-waveform)
+  - [`getFile(source)` — normalize any media source to a path](#getfilesource--normalize-any-media-source-to-a-path)
+  - [Session and connection](#session-and-connection)
+  - [Messages](#messages)
+  - [Media download and processing](#media-download-and-processing)
+  - [JIDs](#jids)
+  - [Binary nodes and proto](#binary-nodes-and-proto)
+  - [History sync and app state](#history-sync-and-app-state)
+  - [USync (user queries)](#usync-user-queries)
+  - [Crypto primitives](#crypto-primitives)
+  - [Store](#store)
+  - [WAM (analytics)](#wam-analytics)
+  - [Timers and small utilities](#timers-and-small-utilities)
+  - [Addon utilities](#addon-utilities)
+  - [Other notable constants and objects](#other-notable-constants-and-objects)
+- [Installing under the official package name (drop-in replacement)](#installing-under-the-official-package-name-drop-in-replacement)
+- [📞 Calls addon](#-calls-addon)
+- [🧪 Running the tests](#-running-the-tests)
 
-## Features
+## ✨ Features
 
 | Area | What you get |
 | --- | --- |
-| **Connection** | QR code or pairing code login, auto-reconnect handling, pre-key rotation, session recreation |
-| **Messages** | Text with formatting, mentions (`@jid` and @all), link previews, replies, forwards, edits, deletes, reactions, pins, view-once |
-| **Rich messages** | Code blocks with syntax highlighting, tables, LaTeX, inline images, content carousels — rendered natively by WhatsApp |
-| **Interactive** | Buttons, lists, hydrated templates, native flows (single select, offers, bottom sheets), carousels with cards |
-| **Media** | Images, videos, voice notes (PTT), documents, stickers, sticker packs (up to 60), albums |
-| **Commerce** | Products, orders, invoices, payment requests, payment invites, storefronts |
-| **Polls** | Create polls, receive votes, aggregate results, send result snapshots |
-| **Groups** | Create, invite codes, participants, settings, join requests, ephemeral timers |
-| **Chat themes** | Official color schemes, custom HEX/ARGB solid colors, animated wallpapers, custom uploaded photo wallpapers, stock wallpapers, and theme reset |
-| **Communities** | Create, link/unlink groups, member management, invite codes |
-| **Channels** | Create and manage newsletters, reactions, subscribers, admin tools |
-| **Calls** | Reject calls, create call links, call privacy |
-| **Presence** | Online/typing/recording status, read receipts |
-| **Privacy** | Full control of every privacy setting via API |
-| **Storage** | Auth state in JSON folder / single file / SQLite / your own database; in-memory store with JSON or SQL persistence |
-| **Built-in utilities** | QR generator (terminal + PNG), ZIP builder, file-type detection, media probing, audio waveform, TTL cache, mutex, task queue — all self-contained |
-| **Developer experience** | 100% TypeScript, ESM + CommonJS builds, zero WASM binaries, zero runtime dependencies, no native code required |
+| 🔌 **Connection** | QR code or pairing code login, auto-reconnect handling, pre-key rotation, session recreation |
+| 💬 **Messages** | Text with formatting, mentions (`@jid` and @all), link previews, replies, forwards, edits, deletes, reactions, pins, view-once |
+| 🧩 **Rich messages** | Code blocks with syntax highlighting, tables, LaTeX, inline images, content carousels — rendered natively by WhatsApp |
+| 🔘 **Interactive** | Buttons, lists, hydrated templates, native flows (single select, offers, bottom sheets), carousels with cards |
+| 📸 **Media** | Images, videos, voice notes (PTT), documents, stickers, sticker packs (up to 60), albums |
+| 🎨 **Stickers** | Static & animated stickers, sticker packs (up to 60) with cover/thumbnail, **audio stickers** (figurinha com som), sticker reactions, download & conversion helpers — all sendable to chats, groups **and channels** |
+| 🛒 **Commerce** | Products, orders, invoices, payment requests, payment invites, storefronts |
+| 📊 **Polls** | Create polls, receive votes, aggregate results, send result snapshots |
+| 👥 **Groups** | Create, invite codes, participants, settings, join requests, ephemeral timers |
+| 🌈 **Chat themes** | Official color schemes, custom HEX/ARGB solid colors, animated wallpapers, custom uploaded photo wallpapers, stock wallpapers, and theme reset |
+| 🏘️ **Communities** | Create, link/unlink groups, member management, invite codes |
+| 📢 **Channels** | Create and manage newsletters (channels), reactions, subscribers, admin tools — stickers, packs and audio stickers included |
+| 🔎 **Channel directory** | Search channels by text/categories, recommendations, similar channels, paged directory listing, category previews, lightweight metadata for link previews |
+| 👤 **Usernames** | Get any contact's `@handle`, resolve `@handle` → LID to message by username, set/get/delete your own with availability checks and a recovery PIN |
+| 🤖 **Bots / Meta-AI** | List available bots, fetch bot profiles, send prompts direct (`@bot` JID with AI threads) or via mention in groups, and decrypt streaming bot chunks |
+| 📞 **Calls** | Reject calls, create call links, call privacy |
+| 👁️ **Presence** | Online/typing/recording status, read receipts |
+| 🔒 **Privacy** | Full control of every privacy setting via API |
+| 💾 **Storage** | Auth state in JSON folder / single file / SQLite / your own database; in-memory store with JSON or SQL persistence |
+| 🧰 **Built-in utilities** | QR generator (terminal + PNG), ZIP builder, file-type detection, media probing, audio waveform, TTL cache, mutex, task queue — all self-contained |
+| 🤖 **Developer experience** | 100% TypeScript, ESM + CommonJS builds, zero WASM binaries, only 2 runtime deps (`ws` + prebuilt `@napi-rs/image`); `sharp`/`jimp` optional peers |
 
-## Requirements
+## 📋 Requirements
 
 - **Node.js 20 or newer** (Node 22/24 recommended — SQLite auth state needs 22.13+ for the built-in driver)
 - **ffmpeg + ffprobe** on the system PATH for video/audio thumbnails, waveforms and animated stickers
@@ -92,17 +175,18 @@ Optional peer dependencies, installed only if you use the related feature:
 
 | Package | Needed for |
 | --- | --- |
-| `ws` | WebSocket client on Node.js below 22 (install unless you are sure you don't need it) |
-| `sharp` / `jimp` / `@napi-rs/image` | Thumbnail and image processing (install at least one) |
+| `sharp` / `jimp` | Extra image-processing fallbacks — `@napi-rs/image` already ships with the package as a dependency (recommended default) |
 | `better-sqlite3` | `useSqliteAuthState` on Node.js below 22.13 |
 
 Simplest setup for most users:
 
 ```bash
-npm install @eduh_dev021/baileys ws sharp
+npm install @eduh_dev021/baileys
 ```
 
-## Installation
+That is enough: `ws` and `@napi-rs/image` are regular dependencies and get installed automatically. Add `sharp` only if you prefer it over napi-rs.
+
+## 📦 Installation
 
 ```bash
 # npm
@@ -151,7 +235,7 @@ npm install @whiskeysockets/baileys@npm:@eduh_dev021/baileys
 
 Deep imports then resolve under the alias name exactly as shown above.
 
-## Quick start: connect to WhatsApp
+## ⚡ Quick start: connect to WhatsApp
 
 This complete example connects using a **pairing code** and answers incoming messages automatically:
 
@@ -214,6 +298,134 @@ Prefer a QR code? Just remove the pairing-code block and set `printQRInTerminal:
 await sock.requestPairingCode(myPhoneNumber, 'MYBOT123')
 ```
 
+### Connection lifecycle (autoConnect: false)
+
+The example above uses the classic lifecycle: every disconnect destroys the socket and you build a new one. That throws away important caches (more requests → more bans and "waiting for this message" errors), can tear down a socket in the middle of an auth-state write, and leaks listeners.
+
+With `autoConnect: false` the socket **does not connect when created** — it waits for you — and from then on it **reconnects by itself** on timeouts and trivial disconnects. The `sock` object, `sock.ev` listeners, caches and even functions you destructured keep working across reconnects.
+
+```javascript
+import { makeWASocket, useSqliteAuthState } from '@eduh_dev021/baileys'
+
+const { state, saveCreds } = await useSqliteAuthState('auth.db')
+const sock = makeWASocket({ auth: state, autoConnect: false })
+
+sock.ev.on('creds.update', saveCreds)
+sock.ev.on('connection.update', async ({ connection, qr, lastDisconnect }) => {
+   if (qr && !sock.authState.creds.registered) {
+      console.log('Pairing code:', await sock.requestPairingCode('5511999999999'))
+   }
+   if (connection === 'close') {
+      // sock.status is 'reconnecting' when a retry is scheduled, 'closed' when it gave up
+      console.log('closed by', lastDisconnect.initiatedBy, '→', sock.status)
+   }
+})
+
+await sock.connect() // resolves once logged in
+```
+
+| Method / prop | What it does |
+| --- | --- |
+| `sock.connect()` | Opens the connection. Resolves once logged in; rejects if it closes first and no reconnect follows. Safe to call without `await` (QR / pairing flows). |
+| `sock.disconnect()` | Disconnects from WhatsApp **without destroying the socket**; call `connect()` again any time. |
+| `sock.destroy()` | Closes the connection and frees caches, listeners and memory. Cannot connect again. (`sock.end()` does the same in this mode.) |
+| `sock.status` | `'idle'`, `'connecting'`, `'open'`, `'closing'`, `'reconnecting'`, `'closed'` or `'destroyed'` |
+| `lastDisconnect.initiatedBy` | `'local'` (this process), `'server'` (WhatsApp) or `'transport'` (network / WebSocket) |
+
+Reconnection follows `reconnect` (only used with `autoConnect: false`):
+
+- omitted / `true` → `defaultReconnectPolicy`: restart-required (515, after pairing) reconnects at once; logged out, forbidden, replaced by another client and multi-device mismatch stop; `disconnect()` / `logout()` stop; an unpaired socket (e.g. QR codes ran out) stops; anything else backs off 1 s, 2 s, 4 s … up to 30 s (+ jitter).
+- `false` → never reconnects by itself: handle `connection.update` and call `sock.connect()` on the same object (no more rebuilding).
+- a function → your own policy: return the delay in ms, or `false` to stop.
+
+```javascript
+import { defaultReconnectPolicy } from '@eduh_dev021/baileys'
+
+const sock = makeWASocket({
+   auth: state,
+   autoConnect: false,
+   reconnect: (ctx) => (ctx.attempt > 10 ? false : defaultReconnectPolicy(ctx))
+   // ctx = { error, statusCode, initiatedBy, attempt, isLoggedIn }
+})
+```
+
+> `autoConnect` defaults to `true`, so existing code keeps working exactly as before. With `autoConnect: false` it is one socket for its whole life: every reconnect does a fresh handshake (new noise keys, new WebSocket underneath `sock.ws`) while `sock`, `sock.ev`, `sock.ws`, the caches and your listeners stay the same objects.
+
+### Upgrading to 2.1.0 (security release)
+
+**Update as soon as you can.** 2.1.0 brings the fixes of the upstream Baileys **v7.0.2 security release** (and its advisories) to this package, plus one bug that was specific to this package and worse than any of them:
+
+| Severity | Problem | Fixed in 2.1.0 |
+|---|---|---|
+| 🔴 **Critical** (this package only) | `Curve.verify` ignored the result of the signature check and **always returned `true`** — the Noise server certificate and the ADV account signature were never really verified | returns the real result |
+| 🟠 High — [GHSA-xq6x-f65q-gm4j](https://github.com/WhiskeySockets/Baileys/security/advisories/GHSA-xq6x-f65q-gm4j) | Noise handshake accepted certificates not chained to WhatsApp; the leaf key was not bound to the server static key | full chain check (`verifyNoiseCertificateChain`) |
+| 🟠 High — [GHSA-mchp-4q3r-rw7m](https://github.com/WhiskeySockets/Baileys/security/advisories/GHSA-mchp-4q3r-rw7m) | A retry receipt could make the account re-send a message it **received**, as its own | received messages no longer enter the retry cache |
+| 🟠 High — [GHSA-mpch-h3qj-2v56](https://github.com/WhiskeySockets/Baileys/security/advisories/GHSA-mpch-h3qj-2v56) | Remote process crashes: a throwing stanza handler, a malformed `chatstate`, a connection dropping mid-download | handlers isolated + logged, `pipeline()` for downloads |
+| 🟡 Medium — [GHSA-j837-5w38-8ccf](https://github.com/WhiskeySockets/Baileys/security/advisories/GHSA-j837-5w38-8ccf) | Media downloads went to a host chosen by the sender (`url` / `directPath`), redirects followed anywhere, MAC not checked on the classic path | only `https://*.whatsapp.net`, redirects restricted, MAC checked |
+| 🟡 Medium — [GHSA-cwvh-p3gm-x27q](https://github.com/WhiskeySockets/Baileys/security/advisories/GHSA-cwvh-p3gm-x27q) | Link previews could reach `localhost` / the LAN / cloud metadata (SSRF) | public addresses only, checked on every hop and at connect time |
+| 🟢 Low — [GHSA-6v5f-rv4q-qmqr](https://github.com/WhiskeySockets/Baileys/security/advisories/GHSA-6v5f-rv4q-qmqr) | Sender-key group ids could escape the auth folder on Windows | group ids validated, `\` mangled in file names |
+
+The [GHSA-qvv5-jq5g-4cgg](https://github.com/WhiskeySockets/Baileys/security/advisories/GHSA-qvv5-jq5g-4cgg) fix (spoofed self-only `protocolMessage`) was already in this package. The libsignal session-key logging issue does not apply: the Signal layer here is its own TypeScript port and never logs session entries.
+
+**No breaking API changes.** Things you may notice:
+
+- **Sending media by URL is unchanged** — `sendMessage(jid, { image: { url: 'https://your-site.com/photo.jpg' } })` works with any http(s) URL (redirects included), exactly as before.
+- **Receiving / downloading** media: `downloadContentFromMessage` throws a `400` for a media `url` outside `*.whatsapp.net` (when there is no `directPath`) and for a `directPath` that is not a plain path — those fields come from the sender, real WhatsApp media is always on `*.whatsapp.net`. With `verifyMac: false` the MAC is now checked too; pass `skipMacVerification: true` if you really need the old behaviour.
+- Link previews (`getUrlInfo`, `getLinkPreview`) refuse non-public addresses with a `403`. `fetchOpts` accepts `headers`, `dispatcher`, `proxyUrl` and `maxContentLength`.
+- If you run a **mock WhatsApp server** in tests, its certificate chain is now really verified: pass `noiseCertificateRoot: { publicKey, serial? }` in the socket config.
+
+**New — message addons are decrypted on receive** (upstream `decryptMessageAddon`): poll votes now arrive as `messages.update` → `pollUpdates` (as documented, but never emitted before), encrypted reactions as `messages.reaction`, event responses as `eventResponses`, encrypted edits (message / event / poll) as `messages.update` with `editedMessage`, encrypted comments as `messages.upsert` with `commentMetadata`, and **Meta AI replies (`msmsg`) are decrypted** instead of being NACKed. Every LID/PN form of both authors is tried, so votes from LID-addressed chats decrypt too. All of it needs `getMessage` in the socket config to return the parent message (with its `messageContextInfo.messageSecret`).
+
+### Upgrading to 2.0.0 (Baileys 7.1.0 parity)
+
+2.0.0 follows the changes of the upstream [Baileys 7.1.0](https://baileys.wiki/migration/v7-1-0) on top of this package's pure-TypeScript core (no Rust core, no WASM, still zero runtime-native requirements). It is a major version because three behaviours changed. If you pin `^1.x`, you will not get it automatically.
+
+**⚠️ Breaking changes — check your code for these:**
+
+1. **`sock.query()` timeouts now throw** a Boom-compatible error with status **408** (`DisconnectReason.timedOut`) instead of resolving to `undefined`. Reusing the id of a query that is still waiting throws **409**.
+
+   ```javascript
+   // 1.x
+   const res = await sock.query(node)
+   if (!res) console.log('timed out')
+
+   // 2.0
+   try {
+      const res = await sock.query(node)
+   } catch (err) {
+      if (err.output?.statusCode === DisconnectReason.timedOut) console.log('timed out')
+      else throw err
+   }
+   ```
+
+2. **Corrupt auth files throw `AuthFileCorruptError`** (multi-file and single-file) instead of silently starting a new, unpaired session (which looked like a random logout). Every write keeps the previous good copy as `.bak`, used automatically for recovery, so you only see the error when both copies are bad.
+
+   ```javascript
+   import { AuthFileCorruptError, useMultiFileAuthState } from '@eduh_dev021/baileys'
+
+   try {
+      var { state, saveCreds } = await useMultiFileAuthState('session')
+   } catch (err) {
+      if (err instanceof AuthFileCorruptError) console.error('corrupt auth file:', err.path)
+      throw err
+   }
+   ```
+
+3. **`sock.messageMutex`, `receiptMutex`, `appStatePatchMutex` are keyed per chat / collection.** Different chats are processed in parallel; the same chat stays ordered. Calling them without a key still works (it locks everything, as before) but emits `BAILEYS_UNKEYED_MUTEX` once — pass a key: `sock.messageMutex.mutex(jid, task)`.
+
+**Deprecated (still works):**
+
+- `useMultiFileAuthState` for production — prefer `useSqliteAuthState`; move your folder with [`migrateAuthState`](#migrating-between-storages-migrateauthstate). It also got safer (`.bak` rotation, see below).
+- `keys.transaction(work, key)` → `keys.transactWith({ records: [{ type, id }] }, work)`. Locks are now per record, taken in a deterministic order.
+
+**New:**
+
+- Connection lifecycle: [`autoConnect: false`](#connection-lifecycle-autoconnect-false) with `connect()` / `disconnect()` / `destroy()`, automatic reconnection, `sock.status` and `lastDisconnect.initiatedBy`. Opt-in — the default (`autoConnect: true`) behaves as in 1.x.
+- `migrateAuthState()` to move a session between storages without pairing again.
+- `keys.list(type)`, `keys.listIds(type)` (async iterables) and `keys.clear(type?)` on every built-in storage.
+
+Deprecation warnings are emitted once each (`process.emitWarning`); set `BAILEYS_SILENCE_DEPRECATIONS=1` to silence them.
+
 ---
 
 # Saving your session (auth state)
@@ -222,7 +434,7 @@ The auth state holds your login credentials and encryption keys. Three ready-mad
 
 | Helper | Storage | Needs extra package? | Best for |
 | --- | --- | --- | --- |
-| `useMultiFileAuthState` | one JSON file per key, inside a folder | No | General use (most common) |
+| `useMultiFileAuthState` | one JSON file per key, inside a folder | No | Development, inspecting keys (deprecated for production) |
 | `useSingleFileAuthState` | everything in one JSON file | No | Simple bots, easy backup |
 | `useSqliteAuthState` | an SQLite database | No on Node 22.13+/Bun; `better-sqlite3` otherwise | Performance and reliability |
 | your own adapter | any database | your DB driver | Big bots, existing infrastructure |
@@ -243,6 +455,20 @@ const { state, saveCreds } = await useMultiFileAuthState('session')
 
 Saves the credentials and each set of Signal keys as separate JSON files inside `session/`. Easy to inspect and back up.
 
+> **Deprecated for production** (emits `BAILEYS_MULTI_FILE_AUTH_STATE` once). Prefer `useSqliteAuthState` and move an existing folder with [`migrateAuthState`](#migrating-between-storages-migrateauthstate).
+
+It is still supported, and hardened:
+
+- every write goes to `*.tmp` and is renamed into place, rotating the previous good file to `*.bak`;
+- an unreadable file is recovered from its `.bak` automatically; if the backup is bad too, an `AuthFileCorruptError` is thrown (with `err.path` and `err.cause`) instead of silently starting a fresh session;
+- `state.keys.list(type)`, `state.keys.listIds(type)` and `state.keys.clear(type?)` are available.
+
+For key files you can choose to quarantine instead of throwing (`creds.json` always throws):
+
+```javascript
+const { state, saveCreds } = await useMultiFileAuthState('session', logger, { corruptKeys: 'quarantine' })
+```
+
 ### `useSingleFileAuthState(fileName)` — one JSON file
 
 ```javascript
@@ -251,7 +477,7 @@ import { useSingleFileAuthState } from '@eduh_dev021/baileys'
 const { state, saveCreds, flush } = await useSingleFileAuthState('session.json')
 ```
 
-Everything lives in a single file. Writes are **debounced and atomic** (written to a `.temp` file first, then renamed), so the file never gets corrupted if the process dies. A corrupted file found at startup is automatically renamed to `session.json.corrupt` and a fresh session starts.
+Everything lives in a single file. Writes are **debounced and atomic** (written to a `.temp` file first, then renamed, keeping the previous version as `session.json.bak`), so the file never gets corrupted if the process dies. If the file found at startup cannot be read, the `.bak` is used; if both are bad, an `AuthFileCorruptError` is thrown instead of silently starting a new, unpaired session.
 
 Two extras:
 
@@ -287,7 +513,34 @@ const s2 = await useSqliteAuthState(undefined, myDb)
 s1.close()
 ```
 
-Returns `{ state, saveCreds, close }`.
+Returns `{ state, saveCreds, close }`. `state.keys` also has `list(type)`, `listIds(type)` (streamed straight from SQL, never buffered) and `clear(type?)`.
+
+### Migrating between storages (migrateAuthState)
+
+Move an existing session from one storage to another **without pairing again** — typically from the folder used by `useMultiFileAuthState` to SQLite:
+
+```javascript
+import { migrateAuthState, useMultiFileAuthState, useSqliteAuthState } from '@eduh_dev021/baileys'
+
+const from = await useMultiFileAuthState('session')     // old folder (read only)
+const to = await useSqliteAuthState('session.db')       // new database
+
+const result = await migrateAuthState({ from, to })
+console.log(result)
+// {
+//   creds: { copied: true, saved: true },
+//   counts: { 'pre-key': 812, session: 340, 'sender-key': 95, ... },
+//   verified: true,      // both sides hold exactly the same ids
+//   warnings: []
+// }
+```
+
+- Run it **before** creating the socket (with the bot stopped).
+- The source is never modified — keep the old folder as a backup until you are happy.
+- Accepts both `{ state, saveCreds }` (as above; `saveCreds()` of the destination is called) and a bare `{ creds, keys }`.
+- Re-running is safe: records already in the destination are skipped (`skipExisting: true`), so an interrupted run can simply be repeated.
+- Options: `batchSize` (default 100), `skipExisting` (default true), `verify` (default true), `logger`.
+- The source store must implement `keys.list(type)` — every built-in storage does; add it to your own adapter to migrate away from it.
 
 ### Any other database (MySQL, PostgreSQL, MongoDB, Redis...)
 
@@ -530,6 +783,7 @@ const sock = makeWASocket({
    auth: state,                              // auth state (see "Saving your session")
    waWebSocketUrl: 'wss://web.whatsapp.com/ws/chat', // server endpoint
    connectTimeoutMs: 60_000,                 // default timeout for internal awaits
+   // noiseCertificateRoot: { publicKey, serial: 0 }, // ONLY for a mock/test server: root the server certificate must chain to
    defaultQueryTimeoutMs: undefined,         // timeout for query() calls
    keepAliveIntervalMs: 30_000,              // ping interval
    emitOwnEvents: true,                      // also emit events for your own messages
@@ -597,7 +851,7 @@ The ID must contain **numbers only** — no `+`, spaces, dashes or parentheses, 
 
 Useful helpers (all exported): `jidNormalizedUser` (canonical form), `jidDecode`/`jidEncode`, `areJidsSameUser` (compares a PN against its LID), `isJidGroup`, `isJidNewsletter`, `isLidUser`, `isPnUser`, `isJidBot`, `isJidMetaAI`, `isJidBroadcast`. To check whether a number exists on WhatsApp, use `sock.onWhatsApp(number)`.
 
-When you receive a message, `msg.key.remoteJid` carries the sender ID and `msg.key.participant` the author inside groups. Both may arrive as LID — resolve the phone number with `sock.findUserId(...)` (see [Practical guides](#find-user-id-pnlid)).
+When you receive a message, `msg.key.remoteJid` carries the sender ID and `msg.key.participant` the author inside groups. Both may arrive as LID — resolve the phone number with `sock.findUserId(...)` (see [Practical guides](#-find-user-id-pnlid)).
 
 ---
 
@@ -623,7 +877,7 @@ if (result?.exists) console.log('has WhatsApp:', result.jid)
 
 The third argument of `sendMessage` carries send options: `{ quoted, edit, ephemeralExpiration, mediaUpload, ... }`. In the examples, `receivedMessage` is a message object you got from `messages.upsert`.
 
-## Text
+## 💬 Text
 
 ```javascript
 await sock.sendMessage(jid, { text: 'Hello from my bot!' })
@@ -655,7 +909,7 @@ await sock.sendMessage(jid, {
 await sock.sendMessage(jid, { text: 'Attention, everyone!', mentionAll: true })
 ```
 
-## Rich messages (code blocks, tables, LaTeX)
+## 🧩 Rich messages (code blocks, tables, LaTeX)
 
 Send WhatsApp's native "AI-style" rich messages — code blocks with syntax highlighting, content carousels, LaTeX and citation links:
 
@@ -689,7 +943,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-## Sending media
+## 📸 Sending media
 
 For media, pass a **Buffer**, a **local file path**, or a **URL** in the `url` field of each type.
 
@@ -721,9 +975,9 @@ await sock.sendMessage(jid, {
 await sock.sendMessage(jid, { sticker: { url: './funny.webp' } })
 ```
 
-### Sticker pack
+### 🎨 Sticker pack
 
-Send a whole sticker pack in one message (up to 60 stickers — WhatsApp's limit):
+Send a whole sticker pack in one message (up to 60 stickers — WhatsApp's limit). Each entry accepts `{ sticker, emoji }` (shorthand) or `{ data, emojis }` (full form); media can be a `Buffer`, `{ url }`, a file path or a stream:
 
 ```javascript
 import fs from 'node:fs'
@@ -739,6 +993,20 @@ await sock.sendMessage(jid, {
    description: 'Stickers made by my bot'
 })
 ```
+
+Non-WebP images (PNG/JPEG) are converted to 512×512 WebP automatically (needs `sharp`, `jimp` or `@napi-rs/image`). Stickers already in WebP are zipped as-is.
+
+**Send the pack to a channel** — same payload, a `@newsletter` JID:
+
+```javascript
+await sock.sendMessage(channelJid /* '…@newsletter' */, {
+   stickers: [{ sticker: fs.readFileSync('./s1.webp'), emoji: '😎' }],
+   cover: fs.readFileSync('./cover.webp'),
+   name: 'Channel Pack'
+})
+```
+
+> 💡 **Audio stickers (figurinha com som)**: an *individual* WebP sticker with an OGG/Opus sound is a first-class feature — see [`sendAudioSticker`](#-audio-sticker-figurinha-com-som). Audio inside the *pack* entries is not part of the WhatsApp Web schema this library speaks: the pack's sticker entries carry only metadata (file name, emojis, animated/lottie flags), with no audio field on the wire. We keep it that way instead of shipping something that renders broken on real devices.
 
 ### Album
 
@@ -756,7 +1024,40 @@ await sock.sendMessage(jid, {
 
 The value must be an **array** with at least two image/video items; each item is a normal media payload with its own caption.
 
-## Contact, location, event
+### 🌊 Streaming & memory (1.6.0)
+
+Media handling is now a streaming pipeline ported from the WhatsApp Web
+implementation — media never has to be fully buffered in RAM:
+
+- **Uploads (Buffer / data-URL input)**: encrypted in memory and POSTed
+  directly — **zero temporary files** on disk for the most common bot case
+  (stickers, images, voice notes built in RAM).
+- **Uploads (file path / stream / remote URL)**: staged to a temp file first
+  (the upload URL embeds `fileEncSha256` before the body starts, so
+  unknown-length sources must be staged), then streamed — same behavior as
+  before, but through the new crypto pipeline.
+- **Downloads**: `downloadContentFromMessage` now decrypts chunk-by-chunk and
+  **verifies the MAC + SHA-256 hashes when the stream ends** ("verify late",
+  like WA Web). A `stream.verify` promise is attached; await it after
+  draining the stream to assert integrity. RAM stays flat regardless of file
+  size — 100 MB video? A few MB of heap, not 100 MB.
+- **Tampered/truncated downloads** are rejected at the end of the stream
+  (MAC mismatch), so corrupted or malicious media can't silently pass.
+- Wire format is unchanged: ciphertexts are byte-identical to previous
+  versions (verified by test suite) — upgrade is safe for existing sessions.
+
+```javascript
+const stream = await downloadContentFromMessage(message.imageMessage, 'image')
+const chunks = []
+for await (const chunk of stream) chunks.push(chunk)
+await stream.verify // ← rejects here if MAC/hashes don't match
+const buffer = Buffer.concat(chunks)
+```
+
+Legacy behavior is available with `{ verifyMac: false }` if you rely on the
+old non-verifying path.
+
+## 📍 Contact, location, event
 
 ```javascript
 // one contact (or contactsArrayMessage for several — pass an array in `contacts`)
@@ -786,7 +1087,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-## Other message options
+## 🧱 Other message options
 
 All the extra toggles below are plain fields on the message content:
 
@@ -853,7 +1154,103 @@ Notes:
 - `ai: true` only renders the AI badge in private chats.
 - `groupStatus: true` only works in groups.
 
-## Status mentions
+## 👤 Usernames
+
+WhatsApp lets every account claim an `@handle` (3–35 chars, letters/digits/underscore/period, at least one letter, no domain-looking suffixes, no reserved words). The library validates locally with WhatsApp Web's own rule order before wasting a round-trip:
+
+```javascript
+import { validateUsernameLocally, parseUsernameHandle } from '@eduh_dev021/baileys'
+
+validateUsernameLocally('eduh.dev21')   // { isValid: true }
+validateUsernameLocally('ed..uh')      // { isValid: false, errorType: 'INVALID_PERIODS' }
+parseUsernameHandle('@eduh.dev21:1234') // { username: 'eduh.dev21', usernameKey: '1234' }
+```
+
+On the socket:
+
+```javascript
+// What @handle does a set of contacts have? (single batched usync query)
+await sock.getUsernames(['55119999@s.whatsapp.net'])
+
+// Resolve a handle to the account's LID, then message it
+const { status, jid } = await sock.resolveUsername('@eduh.dev21')
+if (status === 'ok') {
+  await sock.sendMessage(jid, { text: 'found you via @handle!' })
+}
+
+// Your own username
+await sock.getOwnUsername()                 // { username, state, pin }
+await sock.checkUsernameAvailability('eduh.dev21') // { available, suggestions }
+await sock.setUsername('eduh.dev21')       // true on SUCCESS
+await sock.setUsernameKey('1234')           // recovery PIN
+await sock.deleteUsername()
+```
+
+> **Note:** `resolveUsername` returns `'not-found'` for unknown handles. WhatsApp sometimes withholds the JID and asks for the account's 4-digit key — repeat the call passing it as the second argument (`resolveUsername('@eduh.dev21', '1234')`).
+
+## 🤖 Bots / Meta-AI
+
+List the bots your account can talk to (grouped by section), inspect their profiles (commands, prompts, creator info), and send prompts:
+
+```javascript
+const bots = await sock.listBots()          // [{ jid, fbidJid, personaId, isDefault, section }]
+const profile = await sock.getBotProfile('867051314767696@bot') // name, commands, prompts…
+
+// Direct chat with Meta AI — an AI thread is created automatically and the
+// thread id is reused on the returned message; pass your own to keep context:
+await sock.sendBotPrompt('867051314767696@bot', 'resume this topic', {
+  aiThreadId: 'my-session' // reuse across prompts
+})
+
+// Invoke Meta AI inside a group (mention path):
+await sock.sendBotPrompt('120363123@g.us', '@Meta AI what is this group about?', {
+  botJid: '13135550002@s.whatsapp.net' // or use a jid from listBots()
+})
+```
+
+Streaming answers arrive as multiple encrypted chunks per response. Concatenate them in arrival order using the `editType` field (`first` → `inner` → `last`, or a single `full`):
+
+```javascript
+import { genBotMsgSecret } from '@eduh_dev021/baileys'
+
+sock.ev.on('messages.upsert', async ({ messages }) => {
+  const m = messages[0]
+  const secret = m.message?.messageContextInfo?.messageSecret // from YOUR prompt
+  // chunk fields come on botInvokeMessage/encryptedMessage (salt_id, target_sender_jid, author_jid…)
+  const plaintext = sock.decryptBotChunk({ parentMessageSecret: secret, saltId, targetSenderJid, authorJid, encIv, encPayload })
+})
+```
+
+## 📢 Channel directory
+
+Discover channels without leaving the library — search, recommendations, similar channels and the paged directory:
+
+```javascript
+// Search by text and/or categories
+const { newsletters, cursor } = await sock.newsletterDirectorySearch({
+  searchText: 'football',
+  categories: ['SPORTS'],
+  limit: 100
+})
+
+// Continue paging
+await sock.newsletterDirectorySearch({ searchText: 'football', startCursor: cursor })
+
+// Recommended and similar channels
+await sock.newsletterRecommended({ countryCodes: ['BR'], limit: 25 })
+await sock.newsletterSimilar('123456789@newsletter')
+
+// Full directory by view/country/category ('ranked' | 'unread' | 'following')
+await sock.newsletterDirectoryList({ view: 'ranked', countryCodes: ['BR'], limit: 25 })
+
+// Category preview cards (for building a discovery carousel)
+await sock.newsletterDirectoryCategoriesPreview({ categories: ['SPORTS', 'NEWS'], perCategoryLimit: 10 })
+
+// Lightweight metadata for link previews (by JID or invite code)
+await sock.newsletterDehydratedMetadata('https://whatsapp.com/channel/ABC123')
+```
+
+## 📢 Status mentions
 
 Sending to `status@broadcast` posts a status. Pass `mentions` and the library automatically notifies each mentioned contact (the protocol `statusMentionMessage`), so the status shows up for them with a mention marker:
 
@@ -875,7 +1272,7 @@ await sock.sendMessage(['5511999999999@s.whatsapp.net', '5511888888888@s.whatsap
 })
 ```
 
-## Commerce messages
+## 🛒 Commerce messages
 
 ```javascript
 // product card
@@ -922,7 +1319,7 @@ await sock.sendMessage(jid, {
 await sock.sendMessage(jid, { paymentInviteServiceType: 'fbpay' })
 ```
 
-## Poll
+## 📊 Poll
 
 ```javascript
 // create a poll
@@ -946,9 +1343,9 @@ await sock.sendMessage(jid, {
 })
 ```
 
-To **read votes as they arrive**, listen to `messages.update` and use `getAggregateVotesInPollMessage` (shown in the events section).
+To **read votes as they arrive**, listen to `messages.update` and use `getAggregateVotesInPollMessage` (shown in the events section). Since 2.1.0 votes are decrypted for you on receive (LID and PN chats) — `getMessage` in the socket config must return the poll message so its `messageSecret` is available.
 
-## Phone number and privacy messages
+## 🔐 Phone number and privacy messages
 
 ```javascript
 // protocol-type messages (no content, they toggle things on the chat)
@@ -961,7 +1358,7 @@ await sock.sendMessage(jid, { limitSharing: true })           // restrict forwar
 await sock.sendMessage(jid, { raw: myMessageProto })
 ```
 
-## Interactive messages
+## 🔘 Interactive messages
 
 > Compatibility note from the protocol: hydrated templates render on WhatsApp Web/Desktop and iOS; on Android they currently appear only in newsletters. Plain buttons and lists work everywhere.
 
@@ -1078,7 +1475,7 @@ await sock.sendMessage(jid, {
 free-form data forwarded to the flow. Omit `flowScreen` to use the default
 `SATISFACTION_SCREEN`.
 
-#### Reactions with a sticker
+#### 📌 Reactions with a sticker
 
 React to a message with a **sticker** instead of an emoji. The library builds the
 `STICKER_ANNOTATION` association (message context + associated child sticker), so
@@ -1100,7 +1497,7 @@ await sendStickerReaction(sock, jid, targetMessage, './sticker.webp', {
 source can be a `Buffer`, a file path, an HTTP(S) URL, or an already-uploaded
 `IStickerMessage` (with `fileSha256` + `mediaKey`).
 
-#### Audio sticker (figurinha com som)
+#### 🔊 Audio sticker (figurinha com som)
 
 Send a **sticker with sound** — a WebP sticker that plays an OGG/Opus audio when
 tapped. The library builds the `audioStickerMessage` envelope (a `FutureProofMessage`
@@ -1141,7 +1538,7 @@ if (isAudioSticker(msg.message)) {
 > object that still carries `$unknowns` (or raw message bytes) to `extractAudioSticker`.
 
 
-### List (classic section list)
+### 📋 List (classic section list)
 
 ```javascript
 await sock.sendMessage(jid, {
@@ -1159,7 +1556,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-### Template buttons (hydrated template)
+### 🧾 Template buttons (hydrated template)
 
 ```javascript
 await sock.sendMessage(jid, {
@@ -1173,7 +1570,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-### Carousel (cards)
+### 🎠 Carousel (cards)
 
 ```javascript
 await sock.sendMessage(jid, {
@@ -1239,7 +1636,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-## Modifying messages
+## ✏️ Modifying messages
 
 ```javascript
 // delete for everyone
@@ -1264,7 +1661,7 @@ await sock.sendMessage(jid, { keep: { type: 1, key: receivedMessage.key, time: 0
 await sock.sendMessage(jid, { forward: receivedMessage })
 ```
 
-## Chat themes and animated wallpapers
+## 🌈 Chat themes and animated wallpapers
 
 Set official WhatsApp chat themes, custom HEX/ARGB solid color palettes (with light/dark mode and doodle customization), **animated wallpapers**, **custom uploaded photo wallpapers**, or **stock wallpapers** in both private chats and groups.
 
@@ -1370,6 +1767,15 @@ await sock.setChatThemeColor(jid, {
    colorDark: '#082F49',
    isDoodleEnabled: true
 })
+
+// Upload a photo wallpaper for a group
+await sock.setGroupWallpaper(groupJid, './group-bg.jpg', {
+   colorSchemeId: 'Emerald@Minimal',
+   dimLevel: 0.15
+})
+
+// Reset a group's wallpaper back to the default
+await sock.resetGroupWallpaper(groupJid)
 
 // Clear / reset theme
 await sock.clearChatTheme(jid)
@@ -1709,6 +2115,13 @@ await sock.chatModify({ removeMessageLabel: labelId }, jid)
 | `sock.newsletterReactMessage(id, messageId, emoji)` | React to a post |
 | `sock.newsletterFetchMessages(type, key, count?)` | Fetch posts |
 | `sock.subscribeNewsletterUpdates(id)` | Live updates for a channel |
+| `sock.newsletterDirectorySearch(opts)` | Search the public channel directory |
+| `sock.newsletterRecommended(opts)` / `sock.newsletterSimilar(jid)` | Recommended / similar channels |
+| `sock.newsletterDirectoryList(opts)` / `sock.newsletterDirectoryCategoriesPreview(opts)` | Paged directory + category previews |
+| `sock.newsletterDehydratedMetadata(keyOrInvite)` | Lightweight channel metadata for link previews |
+| `sock.getUsernames(jids)` / `sock.resolveUsername(handle)` | Fetch `@handles` / resolve handle → LID |
+| `sock.getOwnUsername()` / `sock.setUsername(u)` / `sock.checkUsernameAvailability(u)` / `sock.setUsernameKey(pin)` | Manage your own username |
+| `sock.listBots()` / `sock.getBotProfile(jid)` / `sock.sendBotPrompt(to, content, opts)` | Meta-AI bots: list, profiles, prompts |
 
 ### Business, calls and advanced queries
 
@@ -1738,7 +2151,7 @@ await sock.chatModify({ removeMessageLabel: labelId }, jid)
 
 # Practical guides
 
-## Find User ID (PN/LID)
+## 🔍 Find User ID (PN/LID)
 
 `sock.findUserId(id)` resolves the two addresses of a user — phone number (PN) and local ID (LID). The input may be either form; the result always has the same shape:
 
@@ -1759,9 +2172,9 @@ console.log(ids)
 
 The input must contain numbers only (no `+`, dashes or parentheses) and include the country code. This is the recommended way to normalize senders inside `messages.upsert` handlers when WhatsApp delivers LID-based keys.
 
-## Image processing
+## 🖼️ Image processing
 
-The library picks the best installed image library automatically — `sharp`, then `@napi-rs/image`, then `jimp` — through `getImageProcessingLibrary()`:
+The library picks the best installed image library automatically — `@napi-rs/image` (the recommended default, shipped as a dependency), then `jimp`, then `sharp` (both optional peer dependencies) — through `getImageProcessingLibrary()`:
 
 ```javascript
 import { getImageProcessingLibrary } from '@eduh_dev021/baileys'
@@ -1792,7 +2205,7 @@ else {
 
 This is exactly what the library itself uses for thumbnails and sticker conversion — install `sharp` for the best performance. Audio/video features (`getAudioData`, animated stickers, video thumbnails) rely on `ffmpeg`/`ffprobe` on the PATH.
 
-## Add-on utilities
+## 🧰 Add-on utilities
 
 The package ships a small, dependency-free utility layer (used by the library internals, also importable by your app):
 
@@ -1978,6 +2391,8 @@ The package exports **301 names**: `makeWASocket` (also the default export), plu
 | `getDevice` / `getKeyAuthor` / `getStatusFromReceiptType` | Receipt helpers |
 | `generateParticipantHashV2` | Group participant hash |
 | `getDecryptionJid` / `decryptMessageNode` / `decryptMessageEdit` / `decryptPollVote` / `decryptEventResponse` | Decryption helpers |
+| `decryptMessageAddon` / `getMessageAddonKind` / `buildAddonJidCandidates` / `messageSecretCrypto` | Message-secret addons (votes, enc reactions/comments, event responses, encrypted edits, Meta AI replies), LID/PN aware |
+| `verifyNoiseCertificateChain` / `isWhatsAppMediaHost` / `assertPublicHttpUrl` | Security checks (Noise certificate chain, media host, SSRF) |
 | `decodeMessageNode` | Decode a received message node |
 | `encodeWAMessage` / `encodeNewsletterMessage` | Encode message protos |
 | `wrapToBotForwardedMessage` / `markViewOnce` / `isViewOnceMessage` | Message flags |
@@ -2000,7 +2415,7 @@ The package exports **301 names**: `makeWASocket` (also the default export), plu
 | `getMediaKeys` / `MEDIA_KEYS` / `MEDIA_HKDF_KEY_MAPPING` | Media key derivation |
 | `mediaMessageSHA256B64` / `extensionForMediaMessage` / `MEDIA_PATH_MAP` | Media metadata |
 | `generateThumbnail` / `extractImageThumb` / `extractVideoThumb` / `generateProfilePicture` / `getAudioData` | Thumbnails, waveforms |
-| `getImageProcessingLibrary` | Pick sharp/jimp/@napi-rs/image |
+| `getImageProcessingLibrary` | Pick @napi-rs/jimp/sharp (in that priority) |
 | `decompressingIfRequired` | Decompress media payloads |
 
 ### JIDs
@@ -2081,7 +2496,7 @@ The package exports **301 names**: `makeWASocket` (also the default export), plu
 
 | Export | Description |
 | --- | --- |
-| `createCache` | TTL + LRU in-memory cache (see [Add-on utilities](#add-on-utilities)) |
+| `createCache` | TTL + LRU in-memory cache (see [Add-on utilities](#-add-on-utilities)) |
 | `createMutex` | Async mutual-exclusion lock (FIFO, used by the auth states) |
 | `createQueue` | Bounded-concurrency task queue |
 | `createZip` | In-memory ZIP builder (DEFLATE, powers sticker packs) |
@@ -2143,7 +2558,7 @@ const logger = require('@whiskeysockets/baileys/lib/Utils/logger')
 
 Since `v1.1.1` the `exports` map exposes `./lib/*`, `./cjs/*` and `./WAProto` subpaths, for both `require` and `import`, with or without the `.js` extension. Deep `require()` calls are served from the CJS build (`cjs/`), so they work on every Node version.
 
-## Calls addon
+## 📞 Calls addon
 
 Call signaling support (incoming call events, auto-reject, call state machine) lives in a separate, optional module with a Go sidecar engine:
 
@@ -2158,3 +2573,25 @@ calls.on('incoming', c => console.log('incoming call from', c.from))
 ```
 
 See the `@eduh_dev021/baileys-calls` package page for the full API and the Go engine architecture.
+
+## 🧪 Running the tests
+
+The repo ships self-contained behavioral suites — no network, no external
+packages, no system binaries. Every check runs on synthetic data (a minimal
+JPEG, static and animated WebPs, a mocked upload):
+
+```bash
+npm test                 # addon + chat-theme + carousel/sticker suites
+npm run test:carousel    # carousel, interactive messages & sticker reactions
+npm run test:addon       # add-on utilities (cache, mutex, zip, QR, ...)
+npm run test:chat-theme  # chat themes (ESM + CJS)
+```
+
+The `test:carousel` suite (77 checks, ESM + CJS) covers the official README
+carousel example verbatim, caption- and `body`-style cards, image/video/document
+card media, validation errors, every sticker source format (Buffer, file path,
+`{ url }` local/remote, uploaded node), animated stickers with
+`firstFrameLength`/`firstFrameSidecar` surviving the proto round-trip, and
+`sendStickerReaction` end-to-end with a mocked socket.
+
+See [CHANGELOG.md](./CHANGELOG.md) for the release history.

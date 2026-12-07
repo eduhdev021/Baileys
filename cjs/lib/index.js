@@ -41,6 +41,8 @@ __reExport(index_exports, require("./Defaults/index.js"), module.exports);
 __reExport(index_exports, require("./WABinary/index.js"), module.exports);
 __reExport(index_exports, require("./WAM/index.js"), module.exports);
 __reExport(index_exports, require("./WAUSync/index.js"), module.exports);
+__reExport(index_exports, require("./Socket/username.js"), module.exports);
+__reExport(index_exports, require("./Socket/bots.js"), module.exports);
 var index_default = import_Socket.default;
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
@@ -52,5 +54,7 @@ var index_default = import_Socket.default;
   ...require("./Defaults/index.js"),
   ...require("./WABinary/index.js"),
   ...require("./WAM/index.js"),
-  ...require("./WAUSync/index.js")
+  ...require("./WAUSync/index.js"),
+  ...require("./Socket/username.js"),
+  ...require("./Socket/bots.js")
 });

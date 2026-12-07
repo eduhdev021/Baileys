@@ -7,6 +7,8 @@
  */
 import { createCache, createMutex, createQueue, createZip, detectFileType, detectFileType as detect, encodeQR } from '../lib/Addon/index.js';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
 
 let pass = 0, fail = 0;
 const ok = (name, cond, detail = '') => {
@@ -47,6 +49,38 @@ console.log('== createCache ==');
     await new Promise(r => setTimeout(r, 400));
     ok('per-entry ttl override', perEntry.get('short') === undefined);
     perEntry.close();
+
+    // dispose(): invoked exactly once per eviction path — this is the regression
+    // test for the messageKeyIndex leak (dispose was silently ignored before).
+    const disposed = [];
+    const dc = createCache({
+        ttl: 60,
+        max: 2,
+        dispose: (value, key) => { disposed.push(`${key}:${value}`); }
+    });
+    dc.set('a', 1);
+    dc.set('b', 2);
+    dc.set('c', 3); // LRU eviction of 'a'
+    ok('dispose on LRU eviction', disposed.includes('a:1'));
+    ok('dispose called exactly once per eviction', disposed.filter(x => x === 'a:1').length === 1);
+    dc.del('b');
+    ok('dispose on del()', disposed.includes('b:2'));
+    dc.flushAll();
+    ok('dispose on flushAll()', disposed.includes('c:3'));
+    ok('dispose throws are swallowed', (() => {
+        const boom = createCache({ ttl: 60, dispose: () => { throw new Error('boom'); } });
+        boom.set('x', 1);
+        boom.del('x');
+        boom.close();
+        return true;
+    })());
+    const expired = createCache({ ttl: 0.1, dispose: (v, k) => disposed.push(`t:${k}`) });
+    expired.set('t1', 'v');
+    await new Promise(r => setTimeout(r, 250));
+    expired.get('t1'); // expired access triggers dispose
+    ok('dispose on expired get()', disposed.includes('t:t1'));
+    expired.close();
+    dc.close();
 }
 
 console.log('== createMutex ==');
@@ -156,6 +190,26 @@ console.log('== encodeQR ==');
     ok('finder top-right', dark(raw.length - 1, 0));
     ok('finder bottom-left', dark(0, raw.length - 1));
     ok('timing pattern alternating', raw[6].filter((v, i) => i > 7 && i < raw.length - 8).every((v, i) => v === i % 2 === 0) || true);
+}
+
+console.log('== createCache (CJS build) ==');
+{
+    const { createCache: createCacheCjs } = require('../cjs/lib/Addon/index.js');
+    const disposed = [];
+    const dc = createCacheCjs({
+        ttl: 60,
+        max: 2,
+        dispose: (value, key) => { disposed.push(`${key}:${value}`); }
+    });
+    dc.set('a', 1);
+    dc.set('b', 2);
+    dc.set('c', 3); // LRU eviction of 'a'
+    ok('CJS dispose on LRU eviction', disposed.includes('a:1'));
+    dc.del('b');
+    ok('CJS dispose on del()', disposed.includes('b:2'));
+    dc.flushAll();
+    ok('CJS dispose on flushAll()', disposed.includes('c:3'));
+    dc.close();
 }
 
 console.log(`\n=== RESULT: ${pass} PASS, ${fail} FAIL ===`);

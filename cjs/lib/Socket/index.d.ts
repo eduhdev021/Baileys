@@ -238,6 +238,20 @@ declare function makeWASocket(config: any): {
     getUSyncDevices: (jids: any, useCache: any, ignoreZeroDevices: any) => Promise<any[]>;
     updateMemberLabel: (jid: any, memberLabel: any) => Promise<any>;
     updateMediaMessage: (message: any) => Promise<any>;
+    /** Apply a chat theme (preset id, colorSchemeId or theme object) to a chat or group. */
+    setChatTheme: (jid: any, theme: any, options?: any) => Promise<any>;
+    /** Set custom light/dark solid colors (with optional doodle) for a chat or group. */
+    setChatThemeColor: (jid: any, colorOptions: any, options?: any) => Promise<any>;
+    /** Upload a photo and set it as the wallpaper of a private chat. */
+    setChatWallpaper: (jid: any, image: any, options?: any) => Promise<any>;
+    /** Upload a photo and set it as the wallpaper of a group. */
+    setGroupWallpaper: (jid: any, image: any, options?: any) => Promise<any>;
+    /** Set one of the official animated wallpapers on a chat or group. */
+    setAnimatedWallpaper: (jid: any, animatedWallpaper: any, options?: any) => Promise<any>;
+    /** Clear the chat theme, restoring WhatsApp's default. */
+    clearChatTheme: (jid: any, options?: any) => Promise<any>;
+    /** Reset a group's wallpaper back to the default. */
+    resetGroupWallpaper: (jid: any, options?: any) => Promise<any>;
     sendMessage: (jid: any, content: any, options?: {}) => Promise<import("../index.js").proto.WebMessageInfo | undefined>;
     executeWMexQuery: (variables: any, queryId: any, dataPath: any) => Promise<any>;
     newsletterCreate: (name: any, description: any) => Promise<{

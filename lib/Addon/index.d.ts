@@ -94,3 +94,4 @@ export function getFile(source: Buffer | Uint8Array | ArrayBuffer | string | Nod
 export * from "./http-error.js";
 export * from "./keyed-db.js";
 export * from "./link-preview.js";
+export { assertPublicHttpUrl, fetchPublicResource, isPublicAddress, limitBytes } from "./safe-fetch.js";

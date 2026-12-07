@@ -27,6 +27,19 @@ const makeWASocket = (config) => {
     ...import_Defaults.DEFAULT_CONNECTION_CONFIG,
     ...config
   };
-  return (0, import_communities.makeCommunitiesSocket)(newConfig);
+  const sock = (0, import_communities.makeCommunitiesSocket)(newConfig);
+  const { creds } = sock.authState;
+  return Object.defineProperties(sock, {
+    user: {
+      get: () => creds.me,
+      enumerable: true,
+      configurable: true
+    },
+    status: {
+      get: sock.getStatus,
+      enumerable: true,
+      configurable: true
+    }
+  });
 };
 var index_default = makeWASocket;

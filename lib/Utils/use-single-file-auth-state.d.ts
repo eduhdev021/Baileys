@@ -1,10 +1,8 @@
-export function useSingleFileAuthState(fileName: any): Promise<{
+import type { EnumerableSignalKeyStore } from './use-multi-file-auth-state.js';
+export function useSingleFileAuthState(fileName: string): Promise<{
     state: {
         creds: any;
-        keys: {
-            get: (type: any, ids: any) => {};
-            set: (data: any) => void;
-        };
+        keys: EnumerableSignalKeyStore;
     };
     saveCreds: () => any;
     flush: () => any;

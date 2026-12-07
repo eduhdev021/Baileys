@@ -38,7 +38,7 @@ var import_Types = require("../Types/index.js");
 var import_State = require("../Types/State.js");
 var import_Utils = require("../Utils/index.js");
 var import_make_mutex = require("../Utils/make-mutex.js");
-var import_process_message = __toESM(require("../Utils/process-message.js"));
+var import_process_message = __toESM(require("../Utils/process-message.js"), 1);
 var import_tc_token_utils = require("../Utils/tc-token-utils.js");
 var import_WABinary = require("../WABinary/index.js");
 var import_WAUSync = require("../WAUSync/index.js");
@@ -53,7 +53,7 @@ const buildProfilePictureQueryContent = (type, tcTokenContent) => {
 const makeChatsSocket = (config) => {
   const { logger, markOnlineOnConnect, fireInitQueries, appStateMacVerification, shouldIgnoreJid, shouldSyncHistoryMessage, getMessage } = config;
   const sock = (0, import_socket.makeSocket)(config);
-  const { ev, ws, authState, generateMessageTag, sendNode, query, signalRepository, onUnexpectedError, sendUnifiedSession, registerSocketEndHandler } = sock;
+  const { ev, ws, authState, generateMessageTag, sendNode, query, signalRepository, onUnexpectedError, sendUnifiedSession, registerSocketEndHandler, registerConnectionEndHandler } = sock;
   const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping);
   let privacySettings;
   const serverProps = {
@@ -65,9 +65,9 @@ const makeChatsSocket = (config) => {
     lidTrustedTokenIssueToLid: false
   };
   let syncState = import_State.SyncState.Connecting;
-  const messageMutex = (0, import_make_mutex.makeMutex)();
-  const receiptMutex = (0, import_make_mutex.makeMutex)();
-  const appStatePatchMutex = (0, import_make_mutex.makeMutex)();
+  const messageMutex = (0, import_make_mutex.makeKeyedMutex)();
+  const receiptMutex = (0, import_make_mutex.makeKeyedMutex)();
+  const appStatePatchMutex = (0, import_make_mutex.makeKeyedMutex)();
   const notificationMutex = (0, import_make_mutex.makeMutex)();
   let awaitingSyncTimeout;
   const historySyncStatus = {
@@ -77,6 +77,7 @@ const makeChatsSocket = (config) => {
   let historySyncPausedTimeout;
   const blockedCollections = /* @__PURE__ */ new Set();
   const placeholderResendCache = config.placeholderResendCache || (0, import_Addon.createCache)({
+    max: 1024,
     ttl: import_Defaults.DEFAULT_CACHE_TTLS.MSG_RETRY
     // 1 hour
   });
@@ -662,7 +663,7 @@ const makeChatsSocket = (config) => {
         lastSeen: attrs.last && attrs.last !== "deny" ? +attrs.last : void 0,
         groupOnlineCount: attrs.count ? +attrs.count : void 0
       };
-    } else if (Array.isArray(content)) {
+    } else if (Array.isArray(content) && content[0]) {
       const [firstChild] = content;
       let type = firstChild.tag;
       if (type === "paused") {
@@ -687,7 +688,7 @@ const makeChatsSocket = (config) => {
     }
     let initial;
     let encodeResult;
-    await appStatePatchMutex.mutex(async () => {
+    await appStatePatchMutex.mutex(name, async () => {
       await authState.keys.transaction(async () => {
         logger.debug({ patch: patchCreate }, "applying app patch");
         await resyncAppState([name], false);
@@ -947,7 +948,8 @@ const makeChatsSocket = (config) => {
         keyStore: authState.keys,
         logger,
         options: config.options,
-        getMessage
+        getMessage,
+        upsertType: type
       })
     ]);
     if (msg.message?.protocolMessage?.appStateSyncKeyShare && syncState === import_State.SyncState.Syncing) {
@@ -1049,16 +1051,18 @@ const makeChatsSocket = (config) => {
       logger.warn({ lid, pn, error }, "Failed to store LID-PN mapping");
     }
   });
-  registerSocketEndHandler(() => {
+  registerConnectionEndHandler(() => {
     if (awaitingSyncTimeout) {
       clearTimeout(awaitingSyncTimeout);
       awaitingSyncTimeout = void 0;
     }
+    syncState = import_State.SyncState.Connecting;
+    privacySettings = void 0;
+  });
+  registerSocketEndHandler(() => {
     if (!config.placeholderResendCache && placeholderResendCache.close) {
       placeholderResendCache.close();
     }
-    syncState = import_State.SyncState.Connecting;
-    privacySettings = void 0;
   });
   return {
     ...sock,

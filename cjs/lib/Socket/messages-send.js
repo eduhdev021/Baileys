@@ -24,8 +24,8 @@ var import_node_crypto = require("node:crypto");
 var import_WAProto = require("../../WAProto/index.js");
 var import_Addon = require("../Addon/index.js");
 var import_Defaults = require("../Defaults/index.js");
-var import_Utils = require("../Utils/index.js");
 var import_chat_theme = require("../Utils/chat-theme.js");
+var import_Utils = require("../Utils/index.js");
 var import_Types = require("../Types/index.js");
 var import_link_preview = require("../Utils/link-preview.js");
 var import_make_mutex = require("../Utils/make-mutex.js");
@@ -37,10 +37,11 @@ var import_newsletter = require("./newsletter.js");
 const makeMessagesSocket = (config) => {
   const { logger, linkPreviewImageThumbnailWidth, generateHighQualityLinkPreview, options: httpRequestOptions, patchMessageBeforeSending, cachedGroupMetadata, enableRecentMessageCache, maxMsgRetryCount } = config;
   const sock = (0, import_newsletter.makeNewsletterSocket)(config);
-  const { ev, authState, messageMutex, signalRepository, upsertMessage, query, fetchPrivacySettings, sendNode, groupMetadata, groupToggleEphemeral, registerSocketEndHandler } = sock;
+  const { ev, authState, messageMutex, signalRepository, upsertMessage, query, fetchPrivacySettings, sendNode, groupMetadata, groupToggleEphemeral, registerSocketEndHandler, registerConnectionEndHandler } = sock;
   const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping);
   const inFlightTcTokenIssuance = /* @__PURE__ */ new Set();
   const userDevicesCache = config.userDevicesCache || (0, import_Addon.createCache)({
+    max: 4096,
     ttl: import_Defaults.DEFAULT_CACHE_TTLS.USER_DEVICES
     // 5 minutes
   });
@@ -708,7 +709,7 @@ const makeMessagesSocket = (config) => {
             v: "2",
             type,
             count: (participant.count || 0).toString(),
-            ...(mediaType ? { mediatype: mediaType } : {})
+            ...mediaType ? { mediatype: mediaType } : {}
           },
           content: encryptedContent
         });
@@ -948,13 +949,15 @@ const makeMessagesSocket = (config) => {
   };
   const waUploadToServer = (0, import_Utils.getWAUploadToServer)(config, refreshMediaConn);
   const waitForMsgMediaUpdate = (0, import_Utils.bindWaitForEvent)(ev, "messages.media-update");
+  registerConnectionEndHandler(() => {
+    mediaConn = void 0;
+  });
   registerSocketEndHandler(() => {
     if (!config.userDevicesCache && userDevicesCache.close) {
       userDevicesCache.close();
     }
-    mediaConn = void 0;
     if (messageRetryManager) {
-      messageRetryManager.flushAll();
+      messageRetryManager.clear();
     }
   });
   return {
@@ -1079,7 +1082,7 @@ const makeMessagesSocket = (config) => {
         });
         if (config.emitOwnEvents) {
           process.nextTick(async () => {
-            await messageMutex.mutex(() => upsertMessage(fullMsg, "append"));
+            await messageMutex.mutex(fullMsg.key?.remoteJid ?? "__no-chat__", () => upsertMessage(fullMsg, "append"));
           });
         }
         for (const id of jid) {
@@ -1111,7 +1114,7 @@ const makeMessagesSocket = (config) => {
           });
           if (config.emitOwnEvents) {
             process.nextTick(async () => {
-              await messageMutex.mutex(() => upsertMessage(mentionMsg, "append"));
+              await messageMutex.mutex(mentionMsg.key?.remoteJid ?? "__no-chat__", () => upsertMessage(mentionMsg, "append"));
             });
           }
           await (0, import_Utils.delay)(delayMs);
@@ -1213,7 +1216,7 @@ const makeMessagesSocket = (config) => {
         });
         if (config.emitOwnEvents) {
           process.nextTick(async () => {
-            await messageMutex.mutex(() => upsertMessage(fullMsg, "append"));
+            await messageMutex.mutex(fullMsg.key?.remoteJid ?? "__no-chat__", () => upsertMessage(fullMsg, "append"));
           });
         }
         if ("album" in content) {
@@ -1246,7 +1249,7 @@ const makeMessagesSocket = (config) => {
             });
             if (config.emitOwnEvents) {
               process.nextTick(async () => {
-                await messageMutex.mutex(() => upsertMessage(albumMsg, "append"));
+                await messageMutex.mutex(albumMsg.key?.remoteJid ?? "__no-chat__", () => upsertMessage(albumMsg, "append"));
               });
             }
             await (0, import_Utils.delay)(delayMs);

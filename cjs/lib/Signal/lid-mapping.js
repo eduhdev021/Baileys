@@ -25,6 +25,7 @@ var import_WABinary = require("../WABinary/index.js");
 class LIDMappingStore {
   constructor(keys, logger, pnToLIDFunc) {
     this.mappingCache = (0, import_Addon.createCache)({
+      max: 4096,
       ttl: 3 * 24 * 60 * 60
       // 3 days
     });

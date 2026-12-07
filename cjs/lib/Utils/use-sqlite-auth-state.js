@@ -78,10 +78,19 @@ async function useSqliteAuthState(dbPath, ownedDatabase) {
     keyGet: db.prepare("SELECT value FROM signal_keys WHERE type = ? AND id = ?"),
     keySet: db.prepare("INSERT OR REPLACE INTO signal_keys (type, id, value) VALUES (?, ?, ?)"),
     keyDel: db.prepare("DELETE FROM signal_keys WHERE type = ? AND id = ?"),
+    keyIds: db.prepare("SELECT id FROM signal_keys WHERE type = ?"),
+    keyList: db.prepare("SELECT id, value FROM signal_keys WHERE type = ?"),
+    clearType: db.prepare("DELETE FROM signal_keys WHERE type = ?"),
+    clearAll: db.prepare("DELETE FROM signal_keys"),
     begin: db.prepare("BEGIN IMMEDIATE"),
     commit: db.prepare("COMMIT"),
     rollback: db.prepare("ROLLBACK")
   };
+  const parseValue = (type, raw) => {
+    const value = JSON.parse(raw, import_generics.BufferJSON.reviver);
+    return type === "app-state-sync-key" ? import_WAProto.proto.Message.AppStateSyncKeyData.fromObject(value) : value;
+  };
+  const iterate = (stmt, ...params) => typeof stmt.iterate === "function" ? stmt.iterate(...params) : stmt.all(...params);
   const row = acts.credsGet.get(CREDS_KEY);
   const creds = row ? JSON.parse(row.value, import_generics.BufferJSON.reviver) : (0, import_auth_utils.initAuthCreds)();
   let lastCreds = row?.value;
@@ -95,10 +104,28 @@ async function useSqliteAuthState(dbPath, ownedDatabase) {
             const r = acts.keyGet.get(type, id);
             if (!r)
               continue;
-            const value = JSON.parse(r.value, import_generics.BufferJSON.reviver);
-            data[id] = type === "app-state-sync-key" ? import_WAProto.proto.Message.AppStateSyncKeyData.fromObject(value) : value;
+            data[id] = parseValue(type, r.value);
           }
           return data;
+        },
+        /** stream every (id, value) of a type — never buffers the whole table */
+        list: async function* (type) {
+          for (const r of iterate(acts.keyList, type)) {
+            yield [r.id, parseValue(type, r.value)];
+          }
+        },
+        /** ids-only fast path (no JSON parsing) */
+        listIds: async function* (type) {
+          for (const r of iterate(acts.keyIds, type)) {
+            yield r.id;
+          }
+        },
+        /** delete every key (optionally of one type); creds are kept */
+        clear: (type) => {
+          if (type)
+            acts.clearType.run(type);
+          else
+            acts.clearAll.run();
         },
         set: (data) => {
           acts.begin.run();

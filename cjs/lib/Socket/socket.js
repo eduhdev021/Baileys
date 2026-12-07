@@ -34,6 +34,7 @@ var import_BinaryInfo = require("../WAM/BinaryInfo.js");
 var import_WAUSync = require("../WAUSync/index.js");
 var import_Client = require("./Client/index.js");
 var import_mex = require("./mex.js");
+var import_reconnect = require("../Utils/reconnect.js");
 const makeSocket = (config) => {
   const { waWebSocketUrl, connectTimeoutMs, logger, keepAliveIntervalMs, browser, auth: authState, printQRInTerminal, defaultQueryTimeoutMs, transactionOpts, qrTimeout, makeSignalRepository } = config;
   const publicWAMBuffer = new import_BinaryInfo.BinaryInfo();
@@ -54,15 +55,25 @@ const makeSocket = (config) => {
   if (url.protocol === "wss" && authState?.creds?.routingInfo) {
     url.searchParams.append("ED", authState.creds.routingInfo.toString("base64url"));
   }
-  const ephemeralKeyPair = import_Utils.Curve.generateKeyPair();
-  const noise = (0, import_Utils.makeNoiseHandler)({
-    keyPair: ephemeralKeyPair,
-    NOISE_HEADER: import_Defaults.NOISE_WA_HEADER,
-    logger,
-    routingInfo: authState?.creds?.routingInfo
-  });
+  const autoConnect = config.autoConnect !== false;
+  const reconnectPolicy = config.reconnect === false ? void 0 : typeof config.reconnect === "function" ? config.reconnect : import_reconnect.defaultReconnectPolicy;
+  if (autoConnect && config.reconnect !== void 0) {
+    logger.warn("the reconnect option only applies to sockets created with autoConnect: false; ignoring it");
+  }
+  const makeConnectionNoise = () => {
+    const keyPair = import_Utils.Curve.generateKeyPair();
+    const handler = (0, import_Utils.makeNoiseHandler)({
+      keyPair,
+      NOISE_HEADER: import_Defaults.NOISE_WA_HEADER,
+      logger,
+      routingInfo: authState?.creds?.routingInfo,
+      certificateRoot: config.noiseCertificateRoot
+    });
+    return { keyPair, handler };
+  };
+  let { keyPair: ephemeralKeyPair, handler: noise } = makeConnectionNoise();
+  const currentNoise = () => noise;
   const ws = new import_Client.WebSocketClient(url, config);
-  ws.connect();
   const sendPromise = (0, import_node_util.promisify)(ws.send);
   const sendRawMessage = async (data) => {
     if (!ws.isOpen) {
@@ -106,8 +117,11 @@ const makeSocket = (config) => {
       return result;
     } catch (error) {
       if (error instanceof import_Addon.HttpError && error.output?.statusCode === import_Types2.DisconnectReason.timedOut) {
-        logger?.warn?.({ msgId }, "timed out waiting for message");
-        return void 0;
+        logger?.debug?.({ msgId }, "timed out waiting for message");
+        throw new import_Addon.HttpError(`Timed out waiting for response to ${msgId}`, {
+          statusCode: import_Types2.DisconnectReason.timedOut,
+          data: { msgId, timeoutMs }
+        });
       }
       throw error;
     } finally {
@@ -119,15 +133,36 @@ const makeSocket = (config) => {
       }
     }
   };
+  const pendingQueryIds = /* @__PURE__ */ new Set();
   const query = async (node, timeoutMs) => {
     if (!node.attrs.id) {
       node.attrs.id = generateMessageTag();
     }
     const msgId = node.attrs.id;
-    const result = await (0, import_Utils.promiseTimeout)(timeoutMs, async (resolve, reject) => {
-      const result2 = waitForMessage(msgId, timeoutMs).catch(reject);
-      sendNode(node).then(async () => resolve(await result2)).catch(reject);
-    });
+    if (pendingQueryIds.has(msgId)) {
+      throw new import_Addon.HttpError(`A query with id ${msgId} is still awaiting its response`, {
+        statusCode: 409,
+        data: { msgId }
+      });
+    }
+    pendingQueryIds.add(msgId);
+    let result;
+    try {
+      result = await (0, import_Utils.promiseTimeout)(timeoutMs ?? defaultQueryTimeoutMs, async (resolve, reject) => {
+        const result2 = waitForMessage(msgId, timeoutMs ?? defaultQueryTimeoutMs).catch(reject);
+        sendNode(node).then(async () => resolve(await result2)).catch(reject);
+      });
+    } catch (error) {
+      if (error instanceof import_Addon.HttpError && error.output?.statusCode === import_Types2.DisconnectReason.timedOut && !error.data?.msgId) {
+        throw new import_Addon.HttpError(`Timed out waiting for response to ${msgId}`, {
+          statusCode: import_Types2.DisconnectReason.timedOut,
+          data: { msgId, timeoutMs: timeoutMs ?? defaultQueryTimeoutMs }
+        });
+      }
+      throw error;
+    } finally {
+      pendingQueryIds.delete(msgId);
+    }
     if (result && "tag" in result) {
       (0, import_WABinary.assertNodeErrorFree)(result);
     }
@@ -254,13 +289,30 @@ const makeSocket = (config) => {
   };
   const ev = (0, import_Utils.makeEventBuffer)(logger);
   const { creds } = authState;
-  const keys = (0, import_Utils.addTransactionCapability)(authState.keys, logger, transactionOpts);
+  const keys = authState.keys?.[import_Utils.TRANSACTION_CAPABLE] ? authState.keys : (0, import_Utils.addTransactionCapability)(authState.keys, logger, transactionOpts);
   const signalRepository = makeSignalRepository({ creds, keys }, logger, pnFromLIDUSync);
   let lastDateRecv;
   let epoch = 1;
   let keepAliveReq;
   let qrTimer;
-  let closed = false;
+  let closed = !autoConnect;
+  let status = "idle";
+  let stopReconnecting = false;
+  let reconnectAttempt = 0;
+  let reconnectTimer;
+  let pendingConnect;
+  let closingPromise;
+  let destroying = false;
+  let didStartBuffer = false;
+  let connectionId = 0;
+  const endConnection = (id, error, initiatedBy) => {
+    if (id !== connectionId) {
+      logger.debug({ trace: error?.stack, initiatedBy }, "ignoring the end of a connection that already ended");
+      return;
+    }
+    return onConnectionEnd(error, initiatedBy);
+  };
+  const connectionEndHandlers = [];
   const socketEndHandlers = [];
   const onUnexpectedError = (err, msg) => {
     logger.error({ err }, `unexpected error in '${msg}'`);
@@ -290,6 +342,8 @@ const makeSocket = (config) => {
     return result;
   };
   const validateConnection = async () => {
+    const id = connectionId;
+    const noise2 = currentNoise();
     let helloMsg = {
       clientHello: { ephemeral: ephemeralKeyPair.public }
     };
@@ -299,7 +353,7 @@ const makeSocket = (config) => {
     const result = await awaitNextMessage(init);
     const handshake = import_WAProto.proto.HandshakeMessage.decode(result);
     logger.trace({ handshake }, "handshake recv from WA");
-    const keyEnc = noise.processHandshake(handshake, creds.noiseKey);
+    const keyEnc = noise2.processHandshake(handshake, creds.noiseKey);
     let node;
     if (!creds.me || !!creds.pairingCode && !creds.registered) {
       node = (0, import_Utils.generateRegistrationNode)(creds, config);
@@ -308,14 +362,17 @@ const makeSocket = (config) => {
       node = (0, import_Utils.generateLoginNode)(creds.me.id, config);
       logger.info({ node }, "logging in...");
     }
-    const payloadEnc = noise.encrypt(import_WAProto.proto.ClientPayload.encode(node).finish());
+    const payloadEnc = noise2.encrypt(import_WAProto.proto.ClientPayload.encode(node).finish());
     await sendRawMessage(import_WAProto.proto.HandshakeMessage.encode({
       clientFinish: {
         static: keyEnc,
         payload: payloadEnc
       }
     }).finish());
-    await noise.finishInit();
+    await noise2.finishInit();
+    if (id !== connectionId) {
+      throw new import_Addon.HttpError("Connection Closed", { statusCode: import_Types2.DisconnectReason.connectionClosed });
+    }
     startKeepAliveRequest();
   };
   const getAvailablePreKeysOnServer = async () => {
@@ -409,40 +466,279 @@ const makeSocket = (config) => {
       logger.error({ error }, "Failed to check/upload pre-keys during initialization");
     }
   };
-  const onMessageReceived = async (data) => {
-    await noise.decodeFrame(data, (frame) => {
-      lastDateRecv = /* @__PURE__ */ new Date();
-      let anyTriggered = false;
-      anyTriggered = ws.emit("frame", frame);
-      if (!(frame instanceof Uint8Array)) {
-        const msgId = frame.attrs.id;
-        if (logger.level === "trace") {
-          logger.trace({ xml: (0, import_WABinary.binaryNodeToString)(frame), msg: "recv xml" });
-        }
-        anyTriggered = ws.emit(`${import_Defaults.DEF_TAG_PREFIX}${msgId}`, frame) || anyTriggered;
-        const l0 = frame.tag;
-        const l1 = frame.attrs || {};
-        const l2 = Array.isArray(frame.content) ? frame.content[0]?.tag : "";
-        for (const key of Object.keys(l1)) {
-          anyTriggered = ws.emit(`${import_Defaults.DEF_CALLBACK_PREFIX}${l0},${key}:${l1[key]},${l2}`, frame) || anyTriggered;
-          anyTriggered = ws.emit(`${import_Defaults.DEF_CALLBACK_PREFIX}${l0},${key}:${l1[key]}`, frame) || anyTriggered;
-          anyTriggered = ws.emit(`${import_Defaults.DEF_CALLBACK_PREFIX}${l0},${key}`, frame) || anyTriggered;
-        }
-        anyTriggered = ws.emit(`${import_Defaults.DEF_CALLBACK_PREFIX}${l0},,${l2}`, frame) || anyTriggered;
-        anyTriggered = ws.emit(`${import_Defaults.DEF_CALLBACK_PREFIX}${l0}`, frame) || anyTriggered;
-        if (!anyTriggered && logger.level === "debug") {
-          logger.debug({ unhandled: true, msgId, fromMe: false, frame }, "communication recv");
-        }
+  const logListenerError = (err, event) => {
+    logger.error({ err, event: String(event) }, "error in handling received frame");
+  };
+  ws.onListenerError = logListenerError;
+  const emitFrameEvent = (event, frame) => {
+    try {
+      return ws.emit(event, frame);
+    } catch (err) {
+      logListenerError(err, event);
+      return true;
+    }
+  };
+  const handleFrame = (frame) => {
+    lastDateRecv = /* @__PURE__ */ new Date();
+    let anyTriggered = false;
+    anyTriggered = emitFrameEvent("frame", frame);
+    if (!(frame instanceof Uint8Array)) {
+      const msgId = frame.attrs.id;
+      if (logger.level === "trace") {
+        logger.trace({ xml: (0, import_WABinary.binaryNodeToString)(frame), msg: "recv xml" });
       }
+      anyTriggered = emitFrameEvent(`${import_Defaults.DEF_TAG_PREFIX}${msgId}`, frame) || anyTriggered;
+      const l0 = frame.tag;
+      const l1 = frame.attrs || {};
+      const l2 = Array.isArray(frame.content) ? frame.content[0]?.tag : "";
+      for (const key of Object.keys(l1)) {
+        anyTriggered = emitFrameEvent(`${import_Defaults.DEF_CALLBACK_PREFIX}${l0},${key}:${l1[key]},${l2}`, frame) || anyTriggered;
+        anyTriggered = emitFrameEvent(`${import_Defaults.DEF_CALLBACK_PREFIX}${l0},${key}:${l1[key]}`, frame) || anyTriggered;
+        anyTriggered = emitFrameEvent(`${import_Defaults.DEF_CALLBACK_PREFIX}${l0},${key}`, frame) || anyTriggered;
+      }
+      anyTriggered = emitFrameEvent(`${import_Defaults.DEF_CALLBACK_PREFIX}${l0},,${l2}`, frame) || anyTriggered;
+      anyTriggered = emitFrameEvent(`${import_Defaults.DEF_CALLBACK_PREFIX}${l0}`, frame) || anyTriggered;
+      if (!anyTriggered && logger.level === "debug") {
+        logger.debug({ unhandled: true, msgId, fromMe: false, frame }, "communication recv");
+      }
+    }
+  };
+  const onMessageReceived = async (data) => {
+    const id = connectionId;
+    try {
+      await noise.decodeFrame(data, (frame) => {
+        try {
+          handleFrame(frame);
+        } catch (err) {
+          logger.error({ err, tag: frame instanceof Uint8Array ? void 0 : frame.tag }, "error in handling received frame");
+        }
+      });
+    } catch (err) {
+      logger.error({ err }, "error in decoding frame");
+      void endConnection(id, err instanceof Error ? err : new Error(String(err)), "transport");
+    }
+  };
+  const runHandlers = async (handlers, error) => {
+    for (const handler of handlers) {
+      try {
+        await handler(error);
+      } catch (err) {
+        logger.error({ err }, "error in socket end handler");
+      }
+    }
+  };
+  const settleConnect = (error) => {
+    const pending = pendingConnect;
+    pendingConnect = void 0;
+    if (!pending)
+      return;
+    if (error)
+      pending.reject(error);
+    else
+      pending.resolve();
+  };
+  const startConnection = () => {
+    if (!closed && status !== "idle") {
+      return;
+    }
+    if (status !== "idle") {
+      ({ keyPair: ephemeralKeyPair, handler: noise } = makeConnectionNoise());
+    }
+    closed = false;
+    status = "connecting";
+    connectionId += 1;
+    lastDateRecv = void 0;
+    ws.connect();
+    process.nextTick(() => {
+      if (closed)
+        return;
+      if (creds.me?.id) {
+        ev.buffer();
+        didStartBuffer = true;
+      }
+      ev.emit("connection.update", { connection: "connecting", receivedPendingNotifications: false, qr: void 0 });
     });
   };
-  const end = async (error) => {
+  const closeConnection = async (error, initiatedBy, beforeCloseEvent) => {
     if (closed) {
+      logger.trace({ trace: error?.stack }, "connection already closed");
+      return false;
+    }
+    closed = true;
+    status = "closing";
+    logger.info({ trace: error?.stack, initiatedBy }, error ? "connection errored" : "connection closed");
+    let finishClosing;
+    closingPromise = new Promise((resolve) => finishClosing = resolve);
+    try {
+      clearInterval(keepAliveReq);
+      clearTimeout(qrTimer);
+      try {
+        await ws.close();
+      } catch {
+      }
+      await runHandlers(connectionEndHandlers, error);
+      if (ev.isBuffering()) {
+        ev.flush();
+      }
+      didStartBuffer = false;
+      status = "closed";
+      beforeCloseEvent?.();
+      ev.emit("connection.update", {
+        connection: "close",
+        lastDisconnect: {
+          error,
+          date: /* @__PURE__ */ new Date(),
+          initiatedBy
+        }
+      });
+    } finally {
+      closingPromise = void 0;
+      finishClosing();
+    }
+    return true;
+  };
+  const afterConnectionEnded = (error, initiatedBy) => {
+    if (!closed || destroying) {
+      return;
+    }
+    const statusCode = error?.output?.statusCode;
+    let delay = false;
+    if (!stopReconnecting && reconnectPolicy) {
+      try {
+        delay = reconnectPolicy({
+          error,
+          statusCode,
+          initiatedBy,
+          attempt: reconnectAttempt + 1,
+          isLoggedIn: !!authState.creds.me?.id
+        });
+      } catch (err) {
+        logger.error({ err }, "reconnect policy threw; not reconnecting");
+      }
+    }
+    if (typeof delay !== "number" || !Number.isFinite(delay) || delay < 0 || status === "destroyed") {
+      reconnectAttempt = 0;
+      settleConnect(error ?? new import_Addon.HttpError("Connection Closed", { statusCode: import_Types2.DisconnectReason.connectionClosed }));
+      return;
+    }
+    reconnectAttempt += 1;
+    status = "reconnecting";
+    logger.info({ attempt: reconnectAttempt, delayMs: delay, statusCode }, "reconnecting");
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = void 0;
+      if (status === "reconnecting" && !stopReconnecting && !destroying) {
+        startConnection();
+      }
+    }, delay);
+  };
+  const onConnectionEnd = async (error, initiatedBy) => {
+    if (autoConnect) {
+      return end(error, initiatedBy);
+    }
+    await closeConnection(error, initiatedBy, () => afterConnectionEnded(error, initiatedBy));
+  };
+  const cancelReconnect = () => {
+    stopReconnecting = true;
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = void 0;
+    }
+    if (status === "reconnecting") {
+      status = "closed";
+    }
+  };
+  const connect = () => {
+    if (destroying) {
+      const err = new import_Addon.HttpError("The socket was destroyed", { statusCode: import_Types2.DisconnectReason.connectionClosed });
+      logger.warn("connect() called on a destroyed socket");
+      const rejected = Promise.reject(err);
+      rejected.catch(() => {
+      });
+      return rejected;
+    }
+    stopReconnecting = false;
+    if (status === "open") {
+      return Promise.resolve();
+    }
+    if (!pendingConnect) {
+      let resolve;
+      let reject;
+      const promise2 = new Promise((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      promise2.catch(() => {
+      });
+      pendingConnect = { promise: promise2, resolve, reject };
+    }
+    const { promise } = pendingConnect;
+    if (status === "connecting") {
+      return promise;
+    }
+    const start = () => {
+      if (destroying || stopReconnecting) {
+        return;
+      }
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = void 0;
+      }
+      reconnectAttempt = 0;
+      startConnection();
+    };
+    if (closingPromise) {
+      void closingPromise.then(start);
+    } else {
+      start();
+    }
+    return promise;
+  };
+  const disconnect = async (error) => {
+    cancelReconnect();
+    if (destroying) {
+      return;
+    }
+    const reason = error ?? new import_Addon.HttpError("Disconnected", { statusCode: import_Types2.DisconnectReason.connectionClosed });
+    const pending = pendingConnect;
+    pendingConnect = void 0;
+    if (!await closeConnection(reason, "local")) {
+      if (closingPromise)
+        await closingPromise;
+    }
+    pending?.reject(reason);
+  };
+  const destroy = async (error) => {
+    if (destroying) {
+      return;
+    }
+    destroying = true;
+    cancelReconnect();
+    const reason = error ?? new import_Addon.HttpError("Socket destroyed", { statusCode: import_Types2.DisconnectReason.connectionClosed });
+    if (!await closeConnection(reason, "local") && closingPromise) {
+      await closingPromise;
+    }
+    status = "destroyed";
+    settleConnect(reason);
+    signalRepository.close?.();
+    await runHandlers(socketEndHandlers, reason);
+    ws.removeAllListeners();
+    ev.removeAllListeners("connection.update");
+    ev.destroy();
+  };
+  const end = async (error, initiatedBy = "local") => {
+    if (destroying) {
       logger.trace({ trace: error?.stack }, "connection already closed");
       return;
     }
+    destroying = true;
+    if (closingPromise) {
+      await closingPromise;
+    }
+    const hadConnection = !closed;
     closed = true;
-    logger.info({ trace: error?.stack }, error ? "connection errored" : "connection closed");
+    cancelReconnect();
+    status = "closing";
+    logger.info({ trace: error?.stack, initiatedBy }, error ? "connection errored" : "connection closed");
     clearInterval(keepAliveReq);
     clearTimeout(qrTimer);
     ws.removeAllListeners("close");
@@ -455,20 +751,25 @@ const makeSocket = (config) => {
       } catch {
       }
     }
-    for (const handler of socketEndHandlers) {
-      try {
-        await handler(error);
-      } catch (err) {
-        logger.error({ err }, "error in socket end handler");
-      }
+    if (hadConnection) {
+      await runHandlers(connectionEndHandlers, error);
     }
-    ev.emit("connection.update", {
-      connection: "close",
-      lastDisconnect: {
-        error,
-        date: /* @__PURE__ */ new Date()
-      }
-    });
+    await runHandlers(socketEndHandlers, error);
+    if (ev.isBuffering()) {
+      ev.flush();
+    }
+    status = "destroyed";
+    settleConnect(error ?? new import_Addon.HttpError("Connection Closed", { statusCode: import_Types2.DisconnectReason.connectionClosed }));
+    if (hadConnection) {
+      ev.emit("connection.update", {
+        connection: "close",
+        lastDisconnect: {
+          error,
+          date: /* @__PURE__ */ new Date(),
+          initiatedBy
+        }
+      });
+    }
     ev.removeAllListeners("connection.update");
     ev.destroy();
   };
@@ -493,13 +794,13 @@ const makeSocket = (config) => {
       ws.off("error", onClose);
     });
   };
-  const startKeepAliveRequest = () => keepAliveReq = setInterval(() => {
+  const startKeepAliveRequest = () => (clearInterval(keepAliveReq), keepAliveReq = setInterval(() => {
     if (!lastDateRecv) {
       lastDateRecv = /* @__PURE__ */ new Date();
     }
     const diff = Date.now() - lastDateRecv.getTime();
     if (diff > keepAliveIntervalMs + 5e3) {
-      void end(new import_Addon.HttpError("Connection was lost", { statusCode: import_Types2.DisconnectReason.connectionLost }));
+      void onConnectionEnd(new import_Addon.HttpError("Connection was lost", { statusCode: import_Types2.DisconnectReason.connectionLost }), "transport");
     } else if (ws.isOpen) {
       query({
         tag: "iq",
@@ -516,7 +817,7 @@ const makeSocket = (config) => {
     } else {
       logger.warn("keep alive called when WS not open");
     }
-  }, keepAliveIntervalMs);
+  }, keepAliveIntervalMs));
   const sendPassiveIq = (tag) => query({
     tag: "iq",
     attrs: {
@@ -548,7 +849,14 @@ const makeSocket = (config) => {
         ]
       });
     }
-    void end(new import_Addon.HttpError(msg || "Intentional Logout", { statusCode: import_Types2.DisconnectReason.loggedOut }));
+    const reason = new import_Addon.HttpError(msg || "Intentional Logout", { statusCode: import_Types2.DisconnectReason.loggedOut });
+    if (autoConnect) {
+      void end(reason);
+      return;
+    }
+    cancelReconnect();
+    await closeConnection(reason, "local");
+    settleConnect(reason);
   };
   const requestPairingCode = async (phoneNumber, customPairingCode) => {
     const pairingCode = customPairingCode ?? (0, import_Utils.bytesToCrockford)((0, import_node_crypto.randomBytes)(5));
@@ -635,21 +943,27 @@ const makeSocket = (config) => {
   };
   ws.on("message", onMessageReceived);
   ws.on("open", async () => {
+    const id = connectionId;
     try {
       await validateConnection();
     } catch (err) {
+      if (id !== connectionId || closed) {
+        logger.debug({ err }, "handshake of a connection that already ended failed");
+        return;
+      }
       logger.error({ err }, "error in validating connection");
-      void end(err);
+      void endConnection(id, err, "transport");
     }
   });
-  ws.on("error", mapWebSocketError(end));
+  ws.on("error", mapWebSocketError((err) => void onConnectionEnd(err, "transport")));
   ws.on("close", (code, reason) => {
     const reasonText = reason ? String(reason).trim() : "";
     const detail = typeof code === "number" ? ` (ws close ${code}${reasonText ? `: ${reasonText}` : ""})` : "";
-    void end(new import_Addon.HttpError(`Connection Terminated${detail}`, { statusCode: import_Types2.DisconnectReason.connectionClosed }));
+    void onConnectionEnd(new import_Addon.HttpError(`Connection Terminated${detail}`, { statusCode: import_Types2.DisconnectReason.connectionClosed }), "transport");
   });
-  ws.on("CB:xmlstreamend", () => void end(new import_Addon.HttpError("Connection Terminated by Server", { statusCode: import_Types2.DisconnectReason.connectionClosed })));
+  ws.on("CB:xmlstreamend", () => void onConnectionEnd(new import_Addon.HttpError("Connection Terminated by Server", { statusCode: import_Types2.DisconnectReason.connectionClosed }), "server"));
   ws.on("CB:iq,type:set,pair-device", async (stanza) => {
+    const id = connectionId;
     const iq = {
       tag: "iq",
       attrs: {
@@ -666,12 +980,12 @@ const makeSocket = (config) => {
     const advB64 = creds.advSecretKey;
     let qrMs = qrTimeout || 6e4;
     const genPairQR = () => {
-      if (!ws.isOpen) {
+      if (!ws.isOpen || id !== connectionId) {
         return;
       }
       const refNode = refNodes.shift();
       if (!refNode) {
-        void end(new import_Addon.HttpError("QR refs attempts ended", { statusCode: import_Types2.DisconnectReason.timedOut }));
+        void endConnection(id, new import_Addon.HttpError("QR refs attempts ended", { statusCode: import_Types2.DisconnectReason.timedOut }), "local");
         return;
       }
       const ref = refNode.content.toString("utf-8");
@@ -689,6 +1003,7 @@ const makeSocket = (config) => {
     genPairQR();
   });
   ws.on("CB:iq,,pair-success", async (stanza) => {
+    const id = connectionId;
     logger.debug("pair success recv");
     try {
       updateServerTimeOffset(stanza);
@@ -700,10 +1015,11 @@ const makeSocket = (config) => {
       void sendUnifiedSession();
     } catch (error) {
       logger.info({ trace: error.stack }, "error in pairing");
-      void end(error);
+      void endConnection(id, error, "local");
     }
   });
   ws.on("CB:success", async (node) => {
+    const id = connectionId;
     try {
       updateServerTimeOffset(node);
       await uploadPreKeysToServerIfRequired();
@@ -718,8 +1034,14 @@ const makeSocket = (config) => {
     }
     logger.info("opened connection to WA");
     clearTimeout(qrTimer);
+    if (closed || id !== connectionId) {
+      return;
+    }
     ev.emit("creds.update", { me: { ...authState.creds.me, lid: node.attrs.lid } });
+    status = "open";
+    reconnectAttempt = 0;
     ev.emit("connection.update", { connection: "open" });
+    settleConnect();
     void sendUnifiedSession();
     if (node.attrs.lid && authState.creds.me?.id) {
       const myLID = node.attrs.lid;
@@ -745,14 +1067,14 @@ const makeSocket = (config) => {
     const [reasonNode] = (0, import_WABinary.getAllBinaryNodeChildren)(node);
     logger.error({ reasonNode, fullErrorNode: node }, "stream errored out");
     const { reason, statusCode } = (0, import_Utils.getErrorCodeFromStreamError)(node);
-    void end(new import_Addon.HttpError(`Stream Errored (${reason})`, { statusCode, data: reasonNode || node }));
+    void onConnectionEnd(new import_Addon.HttpError(`Stream Errored (${reason})`, { statusCode, data: reasonNode || node }), "server");
   });
   ws.on("CB:failure", (node) => {
     const reason = +(node.attrs.reason || 500);
-    void end(new import_Addon.HttpError("Connection Failure", { statusCode: reason, data: node.attrs }));
+    void onConnectionEnd(new import_Addon.HttpError("Connection Failure", { statusCode: reason, data: node.attrs }), "server");
   });
   ws.on("CB:ib,,downgrade_webclient", () => {
-    void end(new import_Addon.HttpError("Multi-device beta not joined", { statusCode: import_Types2.DisconnectReason.multideviceMismatch }));
+    void onConnectionEnd(new import_Addon.HttpError("Multi-device beta not joined", { statusCode: import_Types2.DisconnectReason.multideviceMismatch }), "server");
   });
   ws.on("CB:ib,,offline_preview", async (node) => {
     logger.info("offline preview received", JSON.stringify(node));
@@ -770,14 +1092,9 @@ const makeSocket = (config) => {
       ev.emit("creds.update", authState.creds);
     }
   });
-  let didStartBuffer = false;
-  process.nextTick(() => {
-    if (creds.me?.id) {
-      ev.buffer();
-      didStartBuffer = true;
-    }
-    ev.emit("connection.update", { connection: "connecting", receivedPendingNotifications: false, qr: void 0 });
-  });
+  if (autoConnect) {
+    startConnection();
+  }
   ws.on("CB:ib,,offline", (node) => {
     const child = (0, import_WABinary.getBinaryNodeChild)(node, "offline");
     const offlineNotifs = +(child?.attrs.count || 0);
@@ -845,6 +1162,9 @@ const makeSocket = (config) => {
   const registerSocketEndHandler = (handler) => {
     socketEndHandlers.push(handler);
   };
+  const registerConnectionEndHandler = (handler) => {
+    connectionEndHandlers.push(handler);
+  };
   registerSocketEndHandler(() => {
     keys.disposeTransactionStorage();
   });
@@ -878,7 +1198,13 @@ const makeSocket = (config) => {
     sendNode,
     logout,
     end,
+    connect,
+    disconnect,
+    destroy,
+    /** Where the socket is in its life. `sock.status` reads the same value. */
+    getStatus: () => status,
     registerSocketEndHandler,
+    registerConnectionEndHandler,
     onUnexpectedError,
     uploadPreKeys,
     uploadPreKeysToServerIfRequired,

@@ -17,17 +17,23 @@ var __copyProps = (to, from, except, desc) => {
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 var link_preview_exports = {};
 __export(link_preview_exports, {
+  assertPublicHttpUrl: () => import_Addon2.assertPublicHttpUrl,
   getUrlInfo: () => getUrlInfo
 });
 module.exports = __toCommonJS(link_preview_exports);
 var import_Addon = require("../Addon/index.js");
 var import_messages = require("./messages.js");
 var import_messages_media = require("./messages-media.js");
+var import_Addon2 = require("../Addon/index.js");
 const URL_PROTOCOL_REGEX = /^https?:\/\//;
 const THUMBNAIL_WIDTH_PX = 192;
-const getCompressedJpegThumbnail = async (url, { thumbnailWidth, fetchOpts }) => {
-  const stream = await (0, import_messages_media.getHttpStream)(url, fetchOpts);
-  const result = await (0, import_messages_media.extractImageThumb)(stream, thumbnailWidth);
+const fetchPreviewImage = async (url, fetchOpts = {}, credentialOrigin) => {
+  const { body } = await (0, import_Addon.fetchPublicResource)(url, fetchOpts, credentialOrigin);
+  return (0, import_Addon.limitBytes)(body, fetchOpts.maxContentLength);
+};
+const getCompressedJpegThumbnail = async (url, { thumbnailWidth, fetchOpts }, credentialOrigin) => {
+  const stream = await fetchPreviewImage(url, fetchOpts, credentialOrigin);
+  const result = await (0, import_messages_media.extractImageThumb)(stream, thumbnailWidth ?? THUMBNAIL_WIDTH_PX);
   return result;
 };
 const getUrlInfo = async (text, opts = {
@@ -36,7 +42,9 @@ const getUrlInfo = async (text, opts = {
 }) => {
   try {
     const previewLink = URL_PROTOCOL_REGEX.test(text) ? text : "https://" + text;
-    const info = await (0, import_Addon.getLinkPreview)(previewLink, opts.fetchOpts.timeout);
+    const fetchOpts = opts.fetchOpts ?? { timeout: 3e3 };
+    const pageOrigin = new URL(previewLink).origin;
+    const info = await (0, import_Addon.getLinkPreview)(previewLink, fetchOpts.timeout ?? 3e3, { headers: fetchOpts.headers, dispatcher: fetchOpts.dispatcher, proxyUrl: fetchOpts.proxyUrl });
     if (info?.title) {
       const urlInfo = {
         "canonical-url": info.url,
@@ -47,28 +55,23 @@ const getUrlInfo = async (text, opts = {
         "preview-type": info.video ? 1 : 0
       };
       if (opts.uploadImage) {
+        const upload = async (url) => (await (0, import_messages.prepareWAMessageMedia)({ image: { stream: await fetchPreviewImage(url, fetchOpts, pageOrigin) } }, {
+          upload: opts.uploadImage,
+          mediaTypeOverride: "thumbnail-link",
+          options: fetchOpts
+        })).imageMessage;
         await Promise.all([
-          (async () => {
-            const { imageMessage } = await (0, import_messages.prepareWAMessageMedia)({ image: { url: info.image } }, {
-              upload: opts.uploadImage,
-              mediaTypeOverride: "thumbnail-link",
-              options: opts.fetchOpts
-            });
+          info.image ? upload(info.image).then((imageMessage) => {
             urlInfo.jpegThumbnail = imageMessage?.jpegThumbnail ? Buffer.from(imageMessage.jpegThumbnail) : void 0;
             urlInfo.highQualityThumbnail = imageMessage;
-          })(),
-          info.favicon ? (async () => {
-            const { imageMessage } = await (0, import_messages.prepareWAMessageMedia)({ image: { url: info.favicon } }, {
-              upload: opts.uploadImage,
-              mediaTypeOverride: "thumbnail-link",
-              options: opts.fetchOpts
-            });
+          }, (error) => opts.logger?.debug({ err: error?.stack, url: previewLink }, "error in generating thumbnail")) : void 0,
+          info.favicon ? upload(info.favicon).then((imageMessage) => {
             urlInfo.favicon = imageMessage;
-          })() : Promise.resolve()
+          }, (error) => opts.logger?.debug({ err: error?.stack, url: previewLink }, "error in uploading favicon")) : void 0
         ]);
       } else {
         try {
-          urlInfo.jpegThumbnail = info.image ? (await getCompressedJpegThumbnail(info.image, opts)).buffer : void 0;
+          urlInfo.jpegThumbnail = info.image ? (await getCompressedJpegThumbnail(info.image, { ...opts, fetchOpts }, pageOrigin)).buffer : void 0;
         } catch (error) {
           opts.logger?.debug({ err: error.stack, url: previewLink }, "error in generating thumbnail");
         }
@@ -83,5 +86,6 @@ const getUrlInfo = async (text, opts = {
 };
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
+  assertPublicHttpUrl,
   getUrlInfo
 });

@@ -19,11 +19,15 @@ __reExport(index_exports, require("./USyncContactProtocol.js"), module.exports);
 __reExport(index_exports, require("./USyncStatusProtocol.js"), module.exports);
 __reExport(index_exports, require("./USyncDisappearingModeProtocol.js"), module.exports);
 __reExport(index_exports, require("./USyncUsernameProtocol.js"), module.exports);
+__reExport(index_exports, require("./UsyncBotProfileProtocol.js"), module.exports);
+__reExport(index_exports, require("./UsyncLIDProtocol.js"), module.exports);
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   ...require("./USyncDeviceProtocol.js"),
   ...require("./USyncContactProtocol.js"),
   ...require("./USyncStatusProtocol.js"),
   ...require("./USyncDisappearingModeProtocol.js"),
-  ...require("./USyncUsernameProtocol.js")
+  ...require("./USyncUsernameProtocol.js"),
+  ...require("./UsyncBotProfileProtocol.js"),
+  ...require("./UsyncLIDProtocol.js")
 });

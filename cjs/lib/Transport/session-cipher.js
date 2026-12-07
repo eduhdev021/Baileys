@@ -201,7 +201,7 @@ class SessionCipher {
       const session = record.getSession(preKeyProto.baseKey);
       const plaintext = await this.doDecryptWhisperMessage(preKeyProto.message, session);
       await this.storeRecord(record);
-      if (preKeyId !== null) {
+      if (preKeyId != null) {
         await this.storage.removePreKey(preKeyId);
       }
       return plaintext;

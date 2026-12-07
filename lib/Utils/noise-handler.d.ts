@@ -1,4 +1,11 @@
-export function makeNoiseHandler({ keyPair: { private: privateKey, public: publicKey }, NOISE_HEADER, logger, routingInfo }: {
+import type { NoiseCertificateRoot } from '../Types/Socket.js';
+/**
+ * Verifies the certificate chain the server sends in its Noise hello (WAVerifyChainCertificateWA6):
+ * intermediate issued+signed by the root, leaf issued+signed by the intermediate, and the leaf key
+ * equal to the server static key of this handshake. Throws an HttpError (400) when any check fails.
+ */
+export function verifyNoiseCertificateChain(certChain: Uint8Array, serverStaticKey: Uint8Array, root?: NoiseCertificateRoot): void;
+export function makeNoiseHandler({ keyPair: { private: privateKey, public: publicKey }, NOISE_HEADER, logger, routingInfo, certificateRoot }: {
     keyPair: {
         private: any;
         public: any;
@@ -6,6 +13,8 @@ export function makeNoiseHandler({ keyPair: { private: privateKey, public: publi
     NOISE_HEADER: any;
     logger: any;
     routingInfo: any;
+    /** overrides WhatsApp's root for the server certificate check; only for test servers */
+    certificateRoot?: NoiseCertificateRoot;
 }): {
     encrypt: (plaintext: any) => any;
     decrypt: (ciphertext: any) => any;

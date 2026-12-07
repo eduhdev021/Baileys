@@ -321,6 +321,24 @@ const prepareStickerPackMessage = async (message, options) => {
   if (!cover) {
     throw new import_Addon.HttpError("Sticker pack must contain a cover", { statusCode: 400 });
   }
+  // The README documents entries as { sticker, emoji } — normalize them to
+  // the internal { data, emojis } shape (and validate each item) so both
+  // spellings work. A missing/invalid item must fail with a clear error
+  // instead of crashing later inside the media pipeline.
+  const normalizedStickers = stickers.map((entry, index) => {
+    const raw = entry?.sticker ?? entry?.data ?? entry;
+    const isPlainMedia = Buffer.isBuffer(raw) || typeof raw === "string" || raw != null && typeof raw === "object" && ("url" in raw || "stream" in raw);
+    if (!isPlainMedia) {
+      throw new import_Addon.HttpError(`Sticker at index ${index} is missing its media (expected "sticker" or "data")`, { statusCode: 400 });
+    }
+    const emojis = entry?.emojis ?? (entry?.emoji ? [entry.emoji] : void 0) ?? ["\u2728"];
+    return {
+      data: raw,
+      isLottie: entry?.isLottie || false,
+      emojis,
+      accessibilityLabel: entry?.accessibilityLabel || "\u200E"
+    };
+  });
   const logger = options.logger;
   let cacheableKey = false;
   if (Array.isArray(stickers) && stickers.length && options.mediaCache) {
@@ -346,14 +364,27 @@ const prepareStickerPackMessage = async (message, options) => {
   const hasSharp = "sharp" in lib && !!lib.sharp?.default;
   const hasImage = "image" in lib && !!lib.image?.Transformer;
   const hasJimp = "jimp" in lib && !!lib.jimp?.Jimp;
-  if (!hasSharp && !hasImage) {
-    throw new import_Addon.HttpError("No image processing library (sharp or @napi-rs/image) available for converting sticker to WebP.");
+  const looksLikeWebP = (source) => {
+    if (Buffer.isBuffer(source) || source instanceof Uint8Array) {
+      return source.length >= 12 && source[0] === 82 && source[1] === 73 && source[2] === 70 && source[3] === 70 && source[8] === 87 && source[9] === 69 && source[10] === 66 && source[11] === 80;
+    }
+    if (source && typeof source === "object" && typeof source.url === "string") {
+      return /\.webp(\?|$)/i.test(source.url);
+    }
+    if (typeof source === "string") {
+      return /\.webp$/i.test(source);
+    }
+    return false;
+  };
+  const everyStickerIsWebP = normalizedStickers.every((s) => looksLikeWebP(s.data)) && looksLikeWebP(cover);
+  if (!hasSharp && !hasImage && !everyStickerIsWebP) {
+    throw new import_Addon.HttpError("No image processing library (sharp or @napi-rs/image) available for converting sticker to WebP. Install one, or provide WebP stickers directly.");
   }
   const isNewsletter = (0, import_WABinary.isJidNewsletter)(options.jid);
   const stickerPackIdValue = (0, import_generics.generateMessageIDV2)();
-  const stickerData = new Array(stickers.length);
-  const stickerMetadata = new Array(stickers.length);
-  await Promise.all(stickers.map(async (sticker, index) => {
+  const stickerData = new Array(normalizedStickers.length);
+  const stickerMetadata = new Array(normalizedStickers.length);
+  await Promise.all(normalizedStickers.map(async (sticker, index) => {
     const { stream } = await (0, import_messages_media.getStream)(sticker.data);
     const buffer = await (0, import_messages_media.toBuffer)(stream);
     let webpBuffer;
@@ -363,8 +394,10 @@ const prepareStickerPackMessage = async (message, options) => {
       isAnimated = isAnimatedWebP(buffer);
     } else if (hasSharp) {
       webpBuffer = await lib.sharp.default(buffer).resize(512, 512, { fit: "inside" }).webp({ quality: 80 }).toBuffer();
-    } else {
+    } else if (hasImage) {
       webpBuffer = await new lib.image.Transformer(buffer).resize(512, 512).webp(80);
+    } else {
+      throw new import_Addon.HttpError(`Sticker at index ${index} is not WebP and no image processing library is installed`, { statusCode: 400 });
     }
     if (webpBuffer.length > 1024 * 1024) {
       throw new import_Addon.HttpError(`Sticker at index ${index} exceeds the 1MB size limit`, { statusCode: 400 });
@@ -392,10 +425,12 @@ const prepareStickerPackMessage = async (message, options) => {
     coverWebpBuffer = coverBuffer;
   } else if (hasSharp) {
     coverWebpBuffer = await lib.sharp.default(coverBuffer).resize(512, 512, { fit: "inside" }).webp({ quality: 80 }).toBuffer();
-  } else {
+  } else if (hasImage) {
     coverWebpBuffer = await new lib.image.Transformer(coverBuffer).resize(512, 512).webp(80);
+  } else {
+    throw new import_Addon.HttpError("Sticker pack cover is not WebP and no image processing library is installed", { statusCode: 400 });
   }
-  stickerData[stickers.length] = {
+  stickerData[normalizedStickers.length] = {
     name: trayIconFileName,
     data: coverWebpBuffer
   };
@@ -481,9 +516,11 @@ const prepareStickerPackMessage = async (message, options) => {
   return payload;
 };
 const prepareNativeFlowButtons = (message) => {
-  const buttons = message.nativeFlow;
-  const isButtonsFieldArray = Array.isArray(buttons);
-  const correctedField = isButtonsFieldArray ? buttons : buttons.buttons;
+  // defensive: an absent/invalid nativeFlow payload must not crash the
+  // whole interactive message — fall back to an empty button list.
+  const nativeFlow = message != null && typeof message === "object" ? message.nativeFlow : void 0;
+  const buttons = Array.isArray(nativeFlow) ? nativeFlow : nativeFlow && typeof nativeFlow === "object" && Array.isArray(nativeFlow.buttons) ? nativeFlow.buttons : [];
+  const correctedField = buttons;
   const messageParamsJson = {};
   if (hasOptionalProperty(message, "offerText") && !!message.offerText) {
     Object.assign(messageParamsJson, {
@@ -533,6 +570,11 @@ const generateForwardMessageContent = (message, forceForward) => {
   content = normalizeMessageContent(content);
   content = import_WAProto.proto.Message.decode(import_WAProto.proto.Message.encode(content).finish());
   let key = Object.keys(content)[0];
+  if (!key) {
+    // an empty/partial content (e.g. a message that only carries metadata)
+    // must fail with a clear error instead of writing to undefined
+    throw new import_Addon.HttpError("no forwardable content in message", { statusCode: 400 });
+  }
   let score = content?.[key]?.contextInfo?.forwardingScore || 0;
   score += message.key.fromMe && !forceForward ? 0 : 1;
   if (key === "conversation") {
@@ -561,7 +603,7 @@ const hasValidInteractiveHeader = (message) => {
   return !!(message.imageMessage || message.videoMessage || message.documentMessage || message.productMessage || message.locationMessage);
 };
 const hasValidCarouselHeader = (message) => {
-  return !!(message.imageMessage || message.videoMessage || message.productMessage);
+  return !!(message.imageMessage || message.videoMessage || message.documentMessage || message.productMessage);
 };
 const markViewOnce = (m) => {
   const type = getContentType(m);
@@ -895,6 +937,11 @@ const generateWAMessageContent = async (message, options) => {
       themeInput = { ...restTheme, customImage };
     }
     m = (0, import_chat_theme.formatChatThemeProtocolMessage)(themeInput);
+  } else if ((hasNonNullishProperty(message, "cards") || hasNonNullishProperty(message, "nativeFlow")) && !import_Defaults.MEDIA_KEYS.some((key) => hasNonNullishProperty(message, key))) {
+    // interactive-only payloads (cards / nativeFlow without media of their own)
+    // are assembled by the interactive branches below — never run them
+    // through the media pipeline or prepareWAMessageMedia throws "Invalid media type"
+    m = {};
   } else {
     m = await prepareWAMessageMedia(message, options);
   }
@@ -936,7 +983,11 @@ const generateWAMessageContent = async (message, options) => {
       if (hasOptionalProperty(message, "caption")) {
         buttonsMessage.contentText = message.caption;
       }
-      const type = Object.keys(m)[0].replace("Message", "").toUpperCase();
+      const mediaKeys = Object.keys(m);
+      if (mediaKeys.length === 0) {
+        throw new import_Addon.HttpError("Buttons message with media header requires image/video/document/sticker/audio media", { statusCode: 400 });
+      }
+      const type = mediaKeys[0].replace("Message", "").toUpperCase();
       buttonsMessage.headerType = import_Types.ButtonHeaderType[type];
       Object.assign(buttonsMessage, m);
     }
@@ -995,6 +1046,9 @@ const generateWAMessageContent = async (message, options) => {
         hydratedTemplate.hydratedContentText = message.caption;
       }
       ;
+      if (Object.keys(m).length === 0) {
+        throw new import_Addon.HttpError("Template message with media header requires image/video/document/sticker/audio media", { statusCode: 400 });
+      }
       Object.assign(hydratedTemplate, m);
     }
     if (hasOptionalProperty(message, "footer")) {
@@ -1042,7 +1096,13 @@ const generateWAMessageContent = async (message, options) => {
       if (hasOptionalProperty(message, "thumbnail") && !!message.thumbnail) {
         interactiveMessage.jpegThumbnail = message.thumbnail;
       }
-      Object.assign(interactiveMessage.header, m);
+      // header is only set when a caption is present; when it isn't,
+      // media fields go straight onto the interactive message instead
+      if (interactiveMessage.header) {
+        Object.assign(interactiveMessage.header, m);
+      } else {
+        Object.assign(interactiveMessage, m);
+      }
     }
     if (hasOptionalProperty(message, "audioFooter")) {
       const { audioMessage } = await prepareWAMessageMedia({
@@ -1057,37 +1117,56 @@ const generateWAMessageContent = async (message, options) => {
     }
     m = { interactiveMessage };
   } else if (hasNonNullishProperty(message, "cards")) {
+    if (!Array.isArray(message.cards) || message.cards.length === 0) {
+      throw new import_Addon.HttpError('Carousel requires a non-empty "cards" array', { statusCode: 400 });
+    }
+    if (message.cards.length > 10) {
+      throw new import_Addon.HttpError("Carousel supports a maximum of 10 cards", { statusCode: 400 });
+    }
     const interactiveMessage = {
       carouselMessage: {
         cards: await Promise.all(message.cards.map(async (card) => {
+          var _a;
+          // "body" is the documented shorthand for the card text (see README
+          // carousel example); treat it as a caption so the header/body
+          // assembly below behaves the same for both spellings.
+          const cardText = hasNonNullishProperty(card, "caption") ? card.caption : hasNonNullishProperty(card, "body") ? card.body : void 0;
           let carouselHeader = {};
           if (hasNonNullishProperty(card, "product")) {
             carouselHeader.productMessage = await prepareProductMessage(card, options);
-          } else {
-            carouselHeader = await prepareWAMessageMedia(card, options).catch(() => ({}));
+          } else if (hasNonNullishProperty(card, "image") || hasNonNullishProperty(card, "video") || hasNonNullishProperty(card, "document")) {
+            try {
+              carouselHeader = await prepareWAMessageMedia(card, options);
+            } catch (error) {
+              // defensive: a failed upload must surface a clear error,
+              // not an empty header that later Object.assigns onto
+              throw new import_Addon.HttpError(`Failed to prepare media for carousel card: ${error?.message || error}`, { statusCode: error?.statusCode || 500 });
+            }
           }
           const isValidHeader = hasValidCarouselHeader(carouselHeader);
           if (!isValidHeader) {
-            throw new import_Addon.HttpError("Invalid media type for carousel card", { statusCode: 400 });
+            throw new import_Addon.HttpError("Invalid media type for carousel card (expected image, video, document or product)", { statusCode: 400 });
           }
+          // nativeFlow on a card is the array of buttons itself; passing the
+          // whole card here used to "work" only by accident (the card's
+          // `nativeFlow` key was read back as the buttons array).
+          const nativeFlowInput = Array.isArray(card.nativeFlow) ? { nativeFlow: card.nativeFlow } : card.nativeFlow ? { nativeFlow: card.nativeFlow } : { nativeFlow: [] };
           const carouselCard = {
-            nativeFlowMessage: prepareNativeFlowButtons(card.nativeFlow ? card : [])
+            nativeFlowMessage: prepareNativeFlowButtons(nativeFlowInput)
           };
-          if (hasOptionalProperty(card, "text")) {
-            carouselCard.body = { text: card.text };
-          } else {
-            if (hasOptionalProperty(card, "caption")) {
-              carouselCard.header = {
-                title: card.title || "",
-                subtitle: card.subtitle || "",
-                hasMediaAttachment: isValidHeader
-              };
-              carouselCard.body = { text: card.caption };
-            }
+          if (cardText != null && cardText !== void 0) {
+            carouselCard.body = { text: cardText };
+            carouselCard.header = {
+              title: card.title || "",
+              subtitle: card.subtitle || "",
+              hasMediaAttachment: true
+            };
             if (hasOptionalProperty(card, "thumbnail") && !!card.thumbnail) {
               carouselCard.jpegThumbnail = card.thumbnail;
             }
             Object.assign(carouselCard.header, carouselHeader);
+          } else {
+            Object.assign(carouselCard, carouselHeader);
           }
           if (hasOptionalProperty(card, "audioFooter")) {
             const { audioMessage } = await prepareWAMessageMedia({
@@ -1100,6 +1179,7 @@ const generateWAMessageContent = async (message, options) => {
           } else if (hasOptionalProperty(card, "footer")) {
             carouselCard.footer = { text: card.footer };
           }
+          (_a = carouselCard.nativeFlowMessage) === null || _a === void 0 || (_a.messageVersion = 1);
           return carouselCard;
         })),
         carouselCardType: import_Types.CarouselCardType.UNKNOWN,
@@ -1151,7 +1231,7 @@ const generateWAMessageContent = async (message, options) => {
         attachmentMediaKey: mediaKey,
         attachmentMediaKeyTimestamp: mediaKeyTimestamp,
         attachmentMimetype: mimetype,
-        token: import_generics.generateMessageIDV2
+        token: (0, import_generics.generateMessageIDV2)()
       });
     } else {
       throw new import_Addon.HttpError("Invalid media type for invoice message", { statusCode: 400 });

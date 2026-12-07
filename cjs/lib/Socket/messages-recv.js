@@ -27,6 +27,7 @@ var import_Defaults = require("../Defaults/index.js");
 var import_Types = require("../Types/index.js");
 var import_Utils = require("../Utils/index.js");
 var import_make_mutex = require("../Utils/make-mutex.js");
+var import_message_addon = require("../Utils/message-addon.js");
 var import_offline_node_processor = require("../Utils/offline-node-processor.js");
 var import_stanza_ack = require("../Utils/stanza-ack.js");
 var import_tc_token_utils = require("../Utils/tc-token-utils.js");
@@ -40,19 +41,25 @@ function isValidEnforcementType(value) {
 const makeMessagesRecvSocket = (config) => {
   const { logger, retryRequestDelayMs, maxMsgRetryCount, getMessage, shouldIgnoreJid, enableAutoSessionRecreation } = config;
   const sock = (0, import_messages_send.makeMessagesSocket)(config);
-  const { userDevicesCache, devicesMutex, ev, authState, ws, messageMutex, notificationMutex, receiptMutex, signalRepository, query, upsertMessage, resyncAppState, onUnexpectedError, assertSessions, sendNode, relayMessage, sendReceipt, uploadPreKeys, sendPeerDataOperationMessage, messageRetryManager, registerSocketEndHandler, issuePrivacyTokens, fetchAccountReachoutTimelock, placeholderResendCache } = sock;
+  const { userDevicesCache, devicesMutex, ev, authState, ws, messageMutex, notificationMutex, receiptMutex, signalRepository, query, upsertMessage, resyncAppState, onUnexpectedError, assertSessions, sendNode, relayMessage, sendReceipt, uploadPreKeys, sendPeerDataOperationMessage, messageRetryManager, registerSocketEndHandler, registerConnectionEndHandler, issuePrivacyTokens, fetchAccountReachoutTimelock, placeholderResendCache } = sock;
   const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping);
   const retryMutex = (0, import_make_mutex.makeMutex)();
   const msgRetryCache = config.msgRetryCounterCache || (0, import_Addon.createCache)({
+    max: 2048,
     ttl: import_Defaults.DEFAULT_CACHE_TTLS.MSG_RETRY
     // 1 hour
   });
   const callOfferCache = config.callOfferCache || (0, import_Addon.createCache)({
+    max: 256,
     ttl: import_Defaults.DEFAULT_CACHE_TTLS.CALL_OFFER
     // 5 mins
   });
-  const identityAssertDebounce = (0, import_Addon.createCache)({ ttl: 5 });
+  const identityAssertDebounce = (0, import_Addon.createCache)({
+    max: 1024,
+    ttl: 5
+  });
   const pHashMismatchDebounce = (0, import_Addon.createCache)({
+    max: 1024,
     ttl: import_Defaults.DEFAULT_CACHE_TTLS.MSG_RETRY
     // 1 hour
   });
@@ -1153,7 +1160,7 @@ const makeMessagesRecvSocket = (config) => {
     }
     try {
       await Promise.all([
-        receiptMutex.mutex(async () => {
+        receiptMutex.mutex(remoteJid ?? "__no-chat__", async () => {
           const status = (0, import_Utils.getStatusFromReceiptType)(attrs.type);
           if (typeof status !== "undefined" && // basically, we only want to know when a message from us has been delivered to/read by the other person
           // or another device of ours has read some messages
@@ -1231,12 +1238,70 @@ const makeMessagesRecvSocket = (config) => {
       await sendMessageAck(node).catch((ackErr) => logger.error({ ackErr }, "failed to ack notification"));
     }
   };
+  const handleBotMessage = async (node, encNode) => {
+    const metaNode = (0, import_WABinary.getBinaryNodeChild)(node, "meta");
+    const botNode = (0, import_WABinary.getBinaryNodeChild)(node, "bot");
+    let acked = false;
+    const nack = async (reason, extra) => {
+      logger.debug({ msgId: node.attrs.id, from: node.attrs.from, reason, ...extra }, "could not decrypt msmsg");
+      acked = true;
+      await sendMessageAck(node, import_Utils.NACK_REASONS.MissingMessageSecret);
+    };
+    const decryptAndUpsert = async () => {
+      if (!(encNode.content instanceof Uint8Array) || !metaNode?.attrs.target_id) {
+        return nack("invalid-envelope");
+      }
+      let decoded;
+      try {
+        decoded = (0, import_Utils.decodeMessageNode)(node, authState.creds.me.id, authState.creds.me.lid || "");
+      } catch (err) {
+        return nack("undecodable-stanza", { err });
+      }
+      const { fullMessage: msg, author } = decoded;
+      await messageMutex.mutex(msg.key.remoteJid ?? "__no-chat__", async () => {
+        const result = await (0, import_message_addon.decryptMessageAddon)({
+          key: msg.key,
+          bot: {
+            ciphertext: encNode.content,
+            author,
+            targetId: metaNode.attrs.target_id,
+            targetSenderJid: metaNode.attrs.target_sender_jid,
+            targetChatJid: metaNode.attrs.target_chat_jid,
+            editTargetId: botNode?.attrs.edit_target_id,
+            editType: botNode?.attrs.edit
+          }
+        }, {
+          me: { id: authState.creds.me.id, lid: authState.creds.me.lid },
+          getParent: (0, import_message_addon.makeAddonParentLookup)(getMessage),
+          lidMapping: signalRepository.lidMapping,
+          logger
+        });
+        if (!result.ok) {
+          return nack(result.reason, { targetKey: result.targetKey, err: result.error });
+        }
+        if (result.kind !== "botMessage") {
+          return nack("not-bot-message");
+        }
+        msg.message = result.message;
+        acked = true;
+        await sendReceipt(msg.key.remoteJid, msg.key.participant, [msg.key.id], sendActiveReceipts ? void 0 : "inactive");
+        (0, import_Utils.cleanMessage)(msg, authState.creds.me.id, authState.creds.me.lid);
+        await upsertMessage(msg, node.attrs.offline ? "append" : "notify");
+      });
+    };
+    try {
+      await decryptAndUpsert();
+    } catch (error) {
+      logger.error({ error, msgId: node.attrs.id }, "error in handling msmsg");
+      if (!acked) {
+        await nack("unhandled-error").catch((ackErr) => logger.error({ ackErr }, "failed to ack msmsg after error"));
+      }
+    }
+  };
   const handleMessage = async (node) => {
     const encNode = (0, import_WABinary.getBinaryNodeChild)(node, "enc");
     if (encNode?.attrs.type === "msmsg") {
-      logger.debug({ key: node.attrs.key }, "ignored msmsg");
-      await sendMessageAck(node, import_Utils.NACK_REASONS.MissingMessageSecret);
-      return;
+      return handleBotMessage(node, encNode);
     }
     let acked = false;
     try {
@@ -1255,11 +1320,8 @@ const makeMessagesRecvSocket = (config) => {
           await signalRepository.migrateSession(alt, primaryJid);
         }
       }
-      await messageMutex.mutex(async () => {
+      await messageMutex.mutex(msg.key?.remoteJid ?? "__no-chat__", async () => {
         await decrypt();
-        if (msg.key?.remoteJid && msg.key?.id && msg.message && messageRetryManager) {
-          messageRetryManager.addRecentMessage(msg.key.remoteJid, msg.key.id, msg.message);
-        }
         if (msg.messageStubType === import_WAProto.proto.WebMessageInfo.StubType.CIPHERTEXT && msg.category !== "peer") {
           if (msg?.messageStubParameters?.[0] === import_Utils.MISSING_KEYS_ERROR_TEXT) {
             acked = true;
@@ -1596,6 +1658,8 @@ const makeMessagesRecvSocket = (config) => {
       callOfferCache.close();
     }
     identityAssertDebounce.flushAll();
+  });
+  registerConnectionEndHandler(() => {
     sendActiveReceipts = false;
   });
   async function pruneExpiredTcTokens() {

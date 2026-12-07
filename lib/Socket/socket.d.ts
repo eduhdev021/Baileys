@@ -19,7 +19,9 @@ export function makeSocket(config: any): {
             get: (type: any, ids: any) => Promise<any>;
             set: (data: any) => Promise<void>;
             isInTransaction: () => boolean;
-            transaction: (work: any, key: any) => Promise<any>;
+            transactWith: <T>(scope: import("../Utils/auth-utils.js").TransactionScope, work: () => Promise<T>) => Promise<T>;
+            /** @deprecated use transactWith */
+            transaction: <T>(work: () => Promise<T>, key: string) => Promise<T>;
             disposeTransactionStorage: () => void;
         };
     };
@@ -31,9 +33,20 @@ export function makeSocket(config: any): {
     waitForSocketOpen: () => Promise<void>;
     sendRawMessage: (data: any) => Promise<void>;
     sendNode: (frame: any) => Promise<void>;
-    logout: (msg: any) => Promise<void>;
-    end: (error: any) => Promise<void>;
-    registerSocketEndHandler: (handler: any) => void;
+    logout: (msg?: any) => Promise<void>;
+    /** @param initiatedBy who ended the connection (default 'local') */
+    end: (error?: any, initiatedBy?: import("../Types/Socket.js").DisconnectInitiator) => Promise<void>;
+    getStatus: () => import("../Types/Socket.js").SocketStatus;
+    /** Opens the connection (autoConnect: false). Resolves once logged in. */
+    connect: () => Promise<void>;
+    /** Closes the connection and keeps the socket for a later connect(). */
+    disconnect: (error?: Error) => Promise<void>;
+    /** Releases the socket for good. */
+    destroy: (error?: Error) => Promise<void>;
+    /** Runs once, when the socket is destroyed. */
+    registerSocketEndHandler: (handler: (error: Error | undefined) => void | Promise<void>) => void;
+    /** Runs every time a connection ends, before `connection: 'close'` is emitted. */
+    registerConnectionEndHandler: (handler: (error: Error | undefined) => void | Promise<void>) => void;
     onUnexpectedError: (err: any, msg: any) => void;
     uploadPreKeys: (count?: number) => Promise<void>;
     uploadPreKeysToServerIfRequired: () => Promise<void>;

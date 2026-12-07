@@ -18,6 +18,7 @@ var __reExport = (target, mod, secondTarget) => (__copyProps(target, mod, "defau
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 var index_exports = {};
 __export(index_exports, {
+  assertPublicHttpUrl: () => import_safe_fetch.assertPublicHttpUrl,
   createCache: () => import_cache.createCache,
   createMutex: () => import_mutex.createMutex,
   createQueue: () => import_queue.createQueue,
@@ -25,8 +26,11 @@ __export(index_exports, {
   detectFileType: () => import_file_type.detectFileType,
   detectMediaInfo: () => import_media_info.detectMediaInfo,
   encodeQR: () => import_qr.encodeQR,
+  fetchPublicResource: () => import_safe_fetch.fetchPublicResource,
   getAudioWaveform: () => import_waveform.getAudioWaveform,
-  getFile: () => import_get_file.getFile
+  getFile: () => import_get_file.getFile,
+  isPublicAddress: () => import_safe_fetch.isPublicAddress,
+  limitBytes: () => import_safe_fetch.limitBytes
 });
 module.exports = __toCommonJS(index_exports);
 var import_cache = require("./cache.js");
@@ -41,8 +45,10 @@ var import_get_file = require("./get-file.js");
 __reExport(index_exports, require("./http-error.js"), module.exports);
 __reExport(index_exports, require("./keyed-db.js"), module.exports);
 __reExport(index_exports, require("./link-preview.js"), module.exports);
+var import_safe_fetch = require("./safe-fetch.js");
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
+  assertPublicHttpUrl,
   createCache,
   createMutex,
   createQueue,
@@ -50,8 +56,11 @@ __reExport(index_exports, require("./link-preview.js"), module.exports);
   detectFileType,
   detectMediaInfo,
   encodeQR,
+  fetchPublicResource,
   getAudioWaveform,
   getFile,
+  isPublicAddress,
+  limitBytes,
   ...require("./http-error.js"),
   ...require("./keyed-db.js"),
   ...require("./link-preview.js")

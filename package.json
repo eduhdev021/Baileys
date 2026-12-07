@@ -1,6 +1,6 @@
 {
   "name": "@eduh_dev021/baileys",
-  "version": "1.2.1",
+  "version": "2.1.0",
   "description": "A complete, production-grade WhatsApp Web library for Node.js — zero WASM, zero runtime dependencies, pure TypeScript crypto, self-contained addon utilities, ESM + CJS builds, interactive messages, groups, communities, channels, business tools and more. Drop-in replacement for the Baileys v7 API.",
   "main": "./cjs/lib/index.js",
   "module": "lib/index.js",
@@ -121,7 +121,13 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "preinstall": "node ./engine-requirements.js"
+    "preinstall": "node ./engine-requirements.js",
+    "test": "node tests/addon-test.mjs && node tests/chat-theme-test.mjs && node tests/carousel-sticker-test.mjs && node tests/v7-1-parity-test.mjs && node tests/security-addon-test.mjs && CJS=1 node tests/security-addon-test.mjs && node tests/media-download-verify-test.mjs",
+    "test:security": "node tests/security-addon-test.mjs && CJS=1 node tests/security-addon-test.mjs",
+    "test:v7-1": "node tests/v7-1-parity-test.mjs",
+    "test:carousel": "node tests/carousel-sticker-test.mjs",
+    "test:addon": "node tests/addon-test.mjs",
+    "test:chat-theme": "node tests/chat-theme-test.mjs"
   },
   "engines": {
     "node": ">=20"
@@ -135,7 +141,8 @@
     "cjs/**/*",
     "WAProto/**/*",
     "tests/**/*",
-    "engine-requirements.js"
+    "engine-requirements.js",
+    "CHANGELOG.md"
   ],
   "keywords": [
     "automation",

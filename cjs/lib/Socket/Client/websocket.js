@@ -68,8 +68,9 @@ class WebSocketClient extends import_types.AbstractSocketClient {
     return this.socket?.readyState === import_Defaults.WEBSOCKET_STATES.CONNECTING;
   }
   connect() {
-    if (this.socket)
+    if (this.socket && this.socket.readyState !== import_Defaults.WEBSOCKET_STATES.CLOSED)
       return;
+    this.socket = null;
     const { agent, connectTimeoutMs: ms, options } = this.config;
     const headers = options?.headers;
     let sock;

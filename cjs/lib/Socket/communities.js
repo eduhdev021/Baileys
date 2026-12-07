@@ -37,8 +37,10 @@ var import_Utils = require("../Utils/index.js");
 var import_logger = __toESM(require("../Utils/logger.js"));
 var import_WABinary = require("../WABinary/index.js");
 var import_business = require("./business.js");
+var import_bots = require("./bots.js");
+var import_username = require("./username.js");
 const makeCommunitiesSocket = (config) => {
-  const sock = (0, import_business.makeBusinessSocket)(config);
+  const sock = (0, import_bots.makeBotsSocket)((0, import_username.makeUsernameSocket)((0, import_business.makeBusinessSocket)(config)));
   const { authState, ev, query, upsertMessage } = sock;
   const communityQuery = async (jid, type, content) => query({
     tag: "iq",

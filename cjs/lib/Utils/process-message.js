@@ -35,6 +35,7 @@ var import_WABinary = require("../WABinary/index.js");
 var import_crypto = require("./crypto.js");
 var import_generics = require("./generics.js");
 var import_history = require("./history.js");
+var import_message_addon = require("./message-addon.js");
 var import_tc_token_utils = require("./tc-token-utils.js");
 const REAL_MSG_STUB_TYPES = /* @__PURE__ */ new Set([
   import_Types.WAMessageStubType.CALL_MISSED_GROUP_VIDEO,
@@ -106,7 +107,13 @@ const cleanMessage = (message, meId, meLid) => {
   if (content?.pollUpdateMessage) {
     normaliseKey(content.pollUpdateMessage.pollCreationMessageKey);
   }
+  const addonTargetKey = content?.encReactionMessage?.targetMessageKey || content?.encCommentMessage?.targetMessageKey || content?.encEventResponseMessage?.eventCreationMessageKey || content?.secretEncryptedMessage?.targetMessageKey;
+  if (addonTargetKey) {
+    normaliseKey(addonTargetKey);
+  }
   function normaliseKey(msgKey) {
+    if (!msgKey)
+      return;
     if (!message.key.fromMe) {
       msgKey.fromMe = !msgKey.fromMe ? (0, import_WABinary.areJidsSameUser)(msgKey.participant || msgKey.remoteJid, meId) || (0, import_WABinary.areJidsSameUser)(msgKey.participant || msgKey.remoteJid, meLid) : (
         // if the message being reacted to, was from them
@@ -191,32 +198,78 @@ function decryptMessageEdit({ encPayload, encIv }, { originalSenderJid, original
     return Buffer.from(txt);
   }
 }
-const buildEditUpdate = (args) => {
-  const editedInner = decryptMessageEdit({ encPayload: args.encPayload, encIv: args.encIv }, {
-    editEncKey: args.editEncKey,
-    originalSenderJid: args.originalSenderJid,
-    originalMsgId: args.originalMsgId,
-    editorJid: args.editorJid
+async function processMessageAddon(message, { ev, creds, signalRepository, getMessage, logger, upsertType }) {
+  const result = await (0, import_message_addon.decryptMessageAddon)({ key: message.key, message: message.message, messageTimestamp: message.messageTimestamp }, {
+    me: { id: creds.me.id, lid: creds.me.lid },
+    getParent: (0, import_message_addon.makeAddonParentLookup)(getMessage),
+    lidMapping: signalRepository?.lidMapping,
+    logger
   });
-  const editProtocol = editedInner.protocolMessage;
-  const innerEdited = editProtocol?.editedMessage;
-  if (!innerEdited) {
-    args.logger?.warn({ targetKey: args.targetKey }, "decrypted MESSAGE_EDIT plaintext had no protocolMessage.editedMessage \u2014 skipping update");
-    return null;
+  if (!result.ok) {
+    const quiet = result.reason === "parent-missing" || result.reason === "secret-missing";
+    logger?.[quiet ? "debug" : "warn"]({ key: message.key, kind: result.kind, reason: result.reason, targetKey: result.targetKey, err: result.error }, "could not decrypt message addon");
+    return;
   }
-  return {
-    key: { ...args.messageKey, id: args.targetKeyId },
-    update: {
-      message: {
-        editedMessage: {
-          message: innerEdited
+  const content = (0, import_messages.normalizeMessageContent)(message.message);
+  switch (result.kind) {
+    case "pollVote":
+      ev.emit("messages.update", [
+        {
+          key: result.targetKey,
+          update: {
+            pollUpdates: [
+              {
+                pollUpdateMessageKey: message.key,
+                vote: result.message,
+                senderTimestampMs: (0, import_generics.toNumber)(content?.pollUpdateMessage?.senderTimestampMs)
+              }
+            ]
+          }
         }
-      },
-      messageTimestamp: editProtocol?.timestampMs ? Math.floor((0, import_generics.toNumber)(editProtocol.timestampMs) / 1e3) : args.fallbackTimestamp
+      ]);
+      break;
+    case "eventResponse": {
+      const eventResponse = {
+        eventResponseMessageKey: message.key,
+        senderTimestampMs: result.message.timestampMs,
+        response: result.message
+      };
+      ev.emit("messages.update", [{ key: result.targetKey, update: { eventResponses: [eventResponse] } }]);
+      break;
     }
-  };
-};
-const processMessage = async (message, { shouldProcessHistoryMsg, placeholderResendCache, ev, creds, signalRepository, keyStore, logger, options, getMessage }) => {
+    case "encReaction":
+      ev.emit("messages.reaction", [{ key: result.targetKey, reaction: { ...result.message, key: message.key } }]);
+      break;
+    case "eventEdit":
+    case "messageEdit":
+    case "pollEdit": {
+      const edit = result.message.protocolMessage;
+      if (!edit?.editedMessage) {
+        logger?.warn({ key: message.key, kind: result.kind }, "decrypted edit carries no edited message");
+        break;
+      }
+      ev.emit("messages.update", [
+        {
+          key: { ...message.key, id: result.targetKey.id },
+          update: {
+            message: { editedMessage: { message: edit.editedMessage } },
+            messageTimestamp: edit.timestampMs ? Math.floor((0, import_generics.toNumber)(edit.timestampMs) / 1e3) : message.messageTimestamp
+          }
+        }
+      ]);
+      break;
+    }
+    case "encComment":
+      ev.emit("messages.upsert", {
+        messages: [{ ...message, message: result.message, commentMetadata: { commentParentKey: result.targetKey } }],
+        type: upsertType ?? "notify"
+      });
+      break;
+    default:
+      logger?.debug({ key: message.key, kind: result.kind }, "decrypted message addon has no event mapping");
+  }
+}
+const processMessage = async (message, { shouldProcessHistoryMsg, placeholderResendCache, ev, creds, signalRepository, keyStore, logger, options, getMessage, upsertType }) => {
   const meId = creds.me.id;
   const { accountSettings } = creds;
   const chat = { id: (0, import_WABinary.jidNormalizedUser)(getChatId(message.key)) };
@@ -420,85 +473,8 @@ const processMessage = async (message, { shouldProcessHistoryMsg, placeholderRes
         key: content.reactionMessage?.key
       }
     ]);
-  } else if (content?.encEventResponseMessage) {
-    const encEventResponse = content.encEventResponseMessage;
-    const creationMsgKey = encEventResponse.eventCreationMessageKey;
-    const eventMsg = await getMessage(creationMsgKey);
-    if (eventMsg) {
-      try {
-        const meIdNormalised = (0, import_WABinary.jidNormalizedUser)(meId);
-        const eventCreatorKey = creationMsgKey.participant || creationMsgKey.remoteJid;
-        const eventCreatorPn = (0, import_WABinary.isLidUser)(eventCreatorKey) ? await signalRepository.lidMapping.getPNForLID(eventCreatorKey) : eventCreatorKey;
-        const eventCreatorJid = (0, import_generics.getKeyAuthor)({ remoteJid: (0, import_WABinary.jidNormalizedUser)(eventCreatorPn), fromMe: meIdNormalised === eventCreatorPn }, meIdNormalised);
-        const responderJid = (0, import_generics.getKeyAuthor)(message.key, meIdNormalised);
-        const eventEncKey = eventMsg?.messageContextInfo?.messageSecret;
-        if (!eventEncKey) {
-          logger?.warn({ creationMsgKey }, "event response: missing messageSecret for decryption");
-        } else {
-          const responseMsg = decryptEventResponse(encEventResponse, {
-            eventEncKey,
-            eventCreatorJid,
-            eventMsgId: creationMsgKey.id,
-            responderJid
-          });
-          const eventResponse = {
-            eventResponseMessageKey: message.key,
-            senderTimestampMs: responseMsg.timestampMs,
-            response: responseMsg
-          };
-          ev.emit("messages.update", [
-            {
-              key: creationMsgKey,
-              update: {
-                eventResponses: [eventResponse]
-              }
-            }
-          ]);
-        }
-      } catch (err) {
-        logger?.warn({ err, creationMsgKey }, "failed to decrypt event response");
-      }
-    } else {
-      logger?.warn({ creationMsgKey }, "event creation message not found, cannot decrypt response");
-    }
-  } else if (content?.secretEncryptedMessage && content.secretEncryptedMessage.secretEncType === import_WAProto.proto.Message.SecretEncryptedMessage.SecretEncType.MESSAGE_EDIT) {
-    const secEnc = content.secretEncryptedMessage;
-    const targetKey = secEnc.targetMessageKey;
-    const targetMsg = await getMessage(targetKey);
-    if (targetMsg) {
-      try {
-        const meIdNormalised = (0, import_WABinary.jidNormalizedUser)(meId);
-        const origSenderRaw = targetKey.participant || targetKey.remoteJid;
-        const origSenderPn = (0, import_WABinary.isLidUser)(origSenderRaw) ? await signalRepository.lidMapping.getPNForLID(origSenderRaw) : origSenderRaw;
-        const originalSenderJid = (0, import_generics.getKeyAuthor)({ remoteJid: (0, import_WABinary.jidNormalizedUser)(origSenderPn), fromMe: meIdNormalised === origSenderPn }, meIdNormalised);
-        const editorJid = (0, import_generics.getKeyAuthor)(message.key, meIdNormalised);
-        const editEncKey = targetMsg?.messageContextInfo?.messageSecret;
-        if (!editEncKey) {
-          logger?.warn({ targetKey }, "message edit: missing messageSecret on original message \u2014 cannot decrypt");
-          return;
-        }
-        const update = buildEditUpdate({
-          editEncKey,
-          encPayload: secEnc.encPayload,
-          encIv: secEnc.encIv,
-          originalSenderJid,
-          originalMsgId: targetKey.id,
-          editorJid,
-          messageKey: message.key,
-          targetKeyId: targetKey.id,
-          fallbackTimestamp: (0, import_generics.toNumber)(message.messageTimestamp),
-          logger,
-          targetKey
-        });
-        if (update) {
-          ev.emit("messages.update", [update]);
-        }
-      } catch (err) {
-        logger?.warn({ err, targetKey }, "failed to decrypt secretEncryptedMessage MESSAGE_EDIT");
-      }
-    } else {
-      logger?.warn({ targetKey }, "original message not found in store, cannot decrypt secretEncryptedMessage edit");
-    }
+  } else if ((0, import_message_addon.getMessageAddonKind)(content)) {
+    await processMessageAddon(message, { ev, creds, signalRepository, getMessage, logger, upsertType });
   } else if (message.messageStubType) {
     const jid = message.key?.remoteJid;
     let participants;

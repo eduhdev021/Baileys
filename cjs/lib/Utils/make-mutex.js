@@ -22,6 +22,7 @@ __export(make_mutex_exports, {
 });
 module.exports = __toCommonJS(make_mutex_exports);
 var import_Addon = require("../Addon/index.js");
+var import_deprecation = require("./deprecation.js");
 const makeMutex = () => {
   const mutex = (0, import_Addon.createMutex)();
   return {
@@ -30,24 +31,56 @@ const makeMutex = () => {
     }
   };
 };
-const makeKeyedMutex = () => {
-  const map = /* @__PURE__ */ new Map();
+const makeKeyedMutex = (opts = {}) => {
+  const { warnUnkeyed = true } = opts;
+  const tails = /* @__PURE__ */ new Map();
+  let exclusiveTail;
+  const runKeyed = async (key, task) => {
+    const previous = tails.get(key);
+    const gate = exclusiveTail;
+    let release;
+    const tail = new Promise((resolve) => {
+      release = resolve;
+    });
+    tails.set(key, tail);
+    try {
+      await previous;
+      await gate;
+      return await task();
+    } finally {
+      if (tails.get(key) === tail)
+        tails.delete(key);
+      release();
+    }
+  };
+  const runExclusive = async (task) => {
+    if (warnUnkeyed) {
+      (0, import_deprecation.emitBaileysWarning)("BAILEYS_UNKEYED_MUTEX", "Calling a keyed mutex (sock.messageMutex, receiptMutex, appStatePatchMutex) without a key is deprecated. It now locks every key at once; pass a key, e.g. mutex(jid, task).");
+    }
+    const earlier = [...tails.values(), exclusiveTail];
+    let release;
+    const tail = new Promise((resolve) => {
+      release = resolve;
+    });
+    exclusiveTail = tail;
+    try {
+      await Promise.all(earlier);
+      return await task();
+    } finally {
+      if (exclusiveTail === tail)
+        exclusiveTail = void 0;
+      release();
+    }
+  };
   return {
-    async mutex(key, task) {
-      let entry = map.get(key);
-      if (!entry) {
-        entry = { mutex: (0, import_Addon.createMutex)(), refCount: 0 };
-        map.set(key, entry);
-      }
-      entry.refCount++;
-      try {
-        return await entry.mutex.runExclusive(task);
-      } finally {
-        entry.refCount--;
-        if (entry.refCount === 0 && map.get(key) === entry) {
-          map.delete(key);
-        }
-      }
+    mutex(keyOrTask, task) {
+      if (typeof keyOrTask === "function")
+        return runExclusive(keyOrTask);
+      return runKeyed(String(keyOrTask), task);
+    },
+    /** number of keys with queued or running work (diagnostics) */
+    get size() {
+      return tails.size;
     }
   };
 };

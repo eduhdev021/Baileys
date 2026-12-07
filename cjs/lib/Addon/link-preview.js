@@ -21,7 +21,15 @@ __export(link_preview_exports, {
 });
 module.exports = __toCommonJS(link_preview_exports);
 var import_Defaults = require("../Defaults/index.js");
-var import_http_error = require("./http-error.js");
+var import_safe_fetch = require("./safe-fetch.js");
+const toPlainHeaders = (headers) => {
+  const out = {};
+  if (headers)
+    new Headers(headers).forEach((v, k) => {
+      out[k] = v;
+    });
+  return out;
+};
 const MAX = 262144;
 const TAG = /<(meta|link)\b([^>]*)>|<title[^>]*>([^<]*)/gi;
 const ATTR = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g;
@@ -45,19 +53,19 @@ async function readHead(res) {
   }
   return html;
 }
-async function getLinkPreview(url, timeout = 3e3) {
-  const res = await fetch(url, {
-    signal: AbortSignal.timeout(timeout),
+async function getLinkPreview(url, timeout = 3e3, fetchOpts = {}) {
+  const res = await (0, import_safe_fetch.fetchPublicResource)(url, {
+    ...fetchOpts,
+    timeout,
     headers: {
       Accept: "text/html",
       "Accept-Language": "en-US,en;q=0.9",
-      "User-Agent": "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)"
+      "User-Agent": "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)",
+      ...toPlainHeaders(fetchOpts.headers)
     }
   });
-  if (!res.ok)
-    throw new import_http_error.HttpError(`HTTP ${res.status} ${res.statusText}`);
-  if (!/html/i.test(res.headers.get("content-type") ?? "")) {
-    await res.body?.cancel();
+  if (!/html/i.test(res.headers["content-type"] ?? "")) {
+    res.body.destroy();
     return { url: res.url };
   }
   const base = res.url;

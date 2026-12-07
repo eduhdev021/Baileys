@@ -234,6 +234,88 @@ const makeNewsletterSocket = (config) => {
     },
     newsletterDelete: async (jid) => {
       await executeWMexQuery({ newsletter_id: jid }, import_Types.QueryIds.DELETE, import_Types.XWAPaths.xwa2_newsletter_delete_v2);
+    },
+    newsletterDirectorySearch: async (opts = {}) => {
+      const data = await executeWMexQuery({
+        input: {
+          search_text: opts.searchText ?? "",
+          categories: opts.categories ?? [],
+          limit: opts.limit ?? 100,
+          start_cursor: opts.startCursor
+        },
+        fetch_status_metadata: false
+      }, import_Types.QueryIds.DIRECTORY_SEARCH, import_Types.XWAPaths.xwa2_newsletter_directory_search_results);
+      return {
+        newsletters: data?.xwa2_newsletter_directory_search_results?.newsletters ?? [],
+        cursor: data?.xwa2_newsletter_directory_search_results?.cursor ?? null
+      };
+    },
+    newsletterRecommended: async (opts = {}) => {
+      const data = await executeWMexQuery({
+        input: {
+          limit: opts.limit ?? 25,
+          country_codes: opts.countryCodes ?? []
+        },
+        fetch_status_metadata: false
+      }, import_Types.QueryIds.FETCH_RECOMMENDED_NEWSLETTERS, import_Types.XWAPaths.xwa2_newsletter_recommended);
+      return data?.xwa2_newsletter_recommended ?? [];
+    },
+    newsletterSimilar: async (jid, opts = {}) => {
+      const data = await executeWMexQuery({
+        input: {
+          newsletter_id: jid,
+          limit: opts.limit ?? 10,
+          country_codes: opts.countryCodes ?? []
+        },
+        fetch_status_metadata: false
+      }, import_Types.QueryIds.FETCH_SIMILAR_NEWSLETTERS, import_Types.XWAPaths.xwa2_newsletter_similar);
+      return data?.xwa2_newsletter_similar ?? [];
+    },
+    newsletterDirectoryList: async (opts) => {
+      const data = await executeWMexQuery({
+        input: {
+          view: opts.view,
+          filters: {
+            country_codes: opts.countryCodes ?? [],
+            categories: opts.categories ?? []
+          },
+          limit: opts.limit ?? 25,
+          start_cursor: opts.startCursor
+        },
+        fetch_status_metadata: false
+      }, import_Types.QueryIds.DIRECTORY_LIST, import_Types.XWAPaths.xwa2_newsletter_directory_list);
+      return {
+        newsletters: data?.xwa2_newsletter_directory_list?.newsletters ?? [],
+        cursor: data?.xwa2_newsletter_directory_list?.cursor ?? null
+      };
+    },
+    newsletterDirectoryCategoriesPreview: async (opts) => {
+      const data = await executeWMexQuery({
+        input: {
+          categories: opts.categories,
+          country_code: opts.countryCode || void 0,
+          per_category_limit: opts.perCategoryLimit ?? 10
+        },
+        fetch_status_metadata: false
+      }, import_Types.QueryIds.DIRECTORY_CATEGORIES_PREVIEW, import_Types.XWAPaths.xwa2_newsletter_directory_categories_preview);
+      return data?.xwa2_newsletter_directory_categories_preview ?? [];
+    },
+    newsletterDehydratedMetadata: async (keyOrInvite, opts = {}) => {
+      const isJid = keyOrInvite.endsWith("@newsletter");
+      const data = await executeWMexQuery({
+        input: {
+          key: keyOrInvite,
+          type: isJid ? "JID" : "INVITE",
+          view_role: opts.viewRole ?? "SUBSCRIBER"
+        },
+        fetch_wamo_sub: opts.fetchWamoSub ?? false,
+        fetch_pinned_messages: true
+      }, import_Types.QueryIds.FETCH_NEWSLETTER_DEHYDRATED, import_Types.XWAPaths.xwa2_newsletter_dehydrated);
+      return data?.xwa2_newsletter_dehydrated ?? null;
+    },
+    newsletterIsDomainPreviewable: async (domains) => {
+      const data = await executeWMexQuery({ url_domains: domains }, import_Types.QueryIds.FETCH_NEWSLETTER_IS_DOMAIN_PREVIEWABLE, import_Types.XWAPaths.xwa2_newsletter_is_domain_previewable);
+      return data?.xwa2_newsletter_is_domain_previewable ?? {};
     }
   };
 };

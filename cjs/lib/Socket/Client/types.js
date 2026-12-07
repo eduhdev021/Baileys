@@ -24,10 +24,22 @@ var import_node_events = require("node:events");
 var import_node_url = require("node:url");
 class AbstractSocketClient extends import_node_events.EventEmitter {
   constructor(url, config) {
-    super();
+    super({ captureRejections: true });
     this.url = url;
     this.config = config;
     this.setMaxListeners(0);
+  }
+  /**
+   * Called when an async listener on this client rejects. Stanza listeners are async,
+   * and without this a rejection is unhandled, which ends the process on default Node.
+   * Set `onListenerError` to handle it; otherwise an 'error' event is emitted.
+   */
+  [import_node_events.captureRejectionSymbol](err, event) {
+    if (this.onListenerError) {
+      this.onListenerError(err, event);
+    } else {
+      this.emit("error", err);
+    }
   }
 }
 // Annotate the CommonJS export names for ESM import in node:

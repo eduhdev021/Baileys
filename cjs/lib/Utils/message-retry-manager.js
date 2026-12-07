@@ -60,9 +60,11 @@ class MessageRetryManager {
     });
     this.messageKeyIndex = /* @__PURE__ */ new Map();
     this.sessionRecreateHistory = (0, import_Addon.createCache)({
+      max: 1024,
       ttl: RECREATE_SESSION_TIMEOUT * 2
     });
     this.retryCounters = (0, import_Addon.createCache)({
+      max: 1024,
       ttl: 15 * 60
     });
     this.baseKeys = (0, import_Addon.createCache)({

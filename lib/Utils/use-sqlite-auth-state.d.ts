@@ -1,10 +1,8 @@
-export function useSqliteAuthState(dbPath: any, ownedDatabase: any): Promise<{
+import type { EnumerableSignalKeyStore } from './use-multi-file-auth-state.js';
+export function useSqliteAuthState(dbPath: string | null, ownedDatabase?: any): Promise<{
     state: {
         creds: any;
-        keys: {
-            get: (type: any, ids: any) => {};
-            set: (data: any) => void;
-        };
+        keys: EnumerableSignalKeyStore;
     };
     saveCreds: () => void;
     close: () => any;

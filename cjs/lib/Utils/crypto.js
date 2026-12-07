@@ -57,8 +57,7 @@ const Curve = {
   sign: (privateKey, buf) => import_Transport.curve.calculateSignature(privateKey, buf),
   verify: (pubKey, message, signature) => {
     try {
-      import_Transport.curve.verifySignature(generateSignalPubKey(pubKey), message, signature);
-      return true;
+      return import_Transport.curve.verifySignature(generateSignalPubKey(pubKey), message, signature) === true;
     } catch (error) {
       return false;
     }
